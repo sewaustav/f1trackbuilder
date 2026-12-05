@@ -1,0 +1,29 @@
+# Local config and secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies and builds
+node_modules/
+dist/
+build/
+vendor/
+*.exe
+*.test
+*.out
+*.tsbuildinfo
+
+# Databases and dumps
+*.db
+*.sqlite
+*.dump
+*.sql.gz
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+
+# Logs
+*.log

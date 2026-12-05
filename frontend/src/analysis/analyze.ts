@@ -1,0 +1,486 @@
+import { haversineM } from "../geometry/geo";
+import {
+  DEFAULT_LINE_SETTINGS,
+  type CarParams,
+  type KerbSection,
+  type RacingLineMode,
+  type RacingLineSettings,
+  type RunOffSection,
+  type TerrainSample,
+  type TrackPoint,
+  type TrackStructure,
+} from "../model/types";
+import { buildProfile, type TrackProfile } from "./profile";
+import { buildKerbLimits, combineSideLimits } from "./kerbs";
+import { buildRunoffLimits } from "./runoffs";
+import { computeRacingLine, type RacingPoint } from "./racing";
+import {
+  validateTrack,
+  type TrackCrossing,
+  type TrackWarning,
+} from "./validation";
+
+const G = 9.81;
+const DEG = Math.PI / 180;
+const AIR_DENSITY = 1.225;
+const ROLLING_DECEL = 0.25;
+const MAX_LATERAL_G = 6;
+const TRACTION_DOWNFORCE_GAIN = 0.25;
+const BRAKE_DOWNFORCE_GAIN = 0.85;
+
+export interface Corner {
+  startS: number;
+  endS: number;
+  apexS: number;
+  minRadiusM: number;
+  minSpeedKph: number;
+  direction: "left" | "right";
+}
+
+export interface TrackAnalysis {
+  profile: TrackProfile;
+  line: RacingPoint[];
+  /** curvature of the racing line, 1/m */
+  lineCurvature: number[];
+  /** sum of squared line curvature along the lap */
+  lineCost: number;
+  lineMode: RacingLineMode;
+  lineSeed: number;
+  lineIterations: number;
+  /** speed per profile station, km/h */
+  speedKph: number[];
+  /** longitudinal acceleration per station, m/s²; positive = accelerating */
+  longAccelMS2: number[];
+  /** throttle pedal position per station, 0..1 (derived from the speed profile) */
+  throttle: number[];
+  /** brake pedal position per station, 0..1 (derived from the speed profile) */
+  brake: number[];
+  lapTimeS: number;
+  topSpeedKph: number;
+  avgSpeedKph: number;
+  maxLateralG: number;
+  /** detected corner zones with radius below 250 m */
+  corners: Corner[];
+  minRadiusM: number;
+  warnings: TrackWarning[];
+  crossings: TrackCrossing[];
+}
+
+const EMPTY: TrackAnalysis = {
+  profile: {
+    stations: [],
+    lengthM: 0,
+    ascentM: 0,
+    descentM: 0,
+    minEle: 0,
+    maxEle: 0,
+    maxGradePct: 0,
+    maxBankingDeg: 0,
+    controlS: [],
+    controlTerrain: [],
+    controlEle: [],
+  },
+  line: [],
+  lineCurvature: [],
+  lineCost: 0,
+  lineMode: DEFAULT_LINE_SETTINGS.mode,
+  lineSeed: DEFAULT_LINE_SETTINGS.seed,
+  lineIterations: DEFAULT_LINE_SETTINGS.iterations,
+  speedKph: [],
+  longAccelMS2: [],
+  throttle: [],
+  brake: [],
+  lapTimeS: 0,
+  topSpeedKph: 0,
+  avgSpeedKph: 0,
+  maxLateralG: 0,
+  corners: [],
+  minRadiusM: Infinity,
+  warnings: [],
+  crossings: [],
+};
+
+export interface AnalyzeOptions {
+  terrain?: TerrainSample[];
+  startS?: number | null;
+  finishS?: number | null;
+  kerbs?: KerbSection[];
+  runoffs?: RunOffSection[];
+  structures?: TrackStructure[];
+  lineSettings?: RacingLineSettings;
+}
+
+function num(value: number | undefined, fallback: number): number {
+  return Number.isFinite(value) ? (value as number) : fallback;
+}
+
+function safeMass(car: CarParams): number {
+  return Math.max(200, num(car.massKg, 798));
+}
+
+/** Vertical load produced by aerodynamic downforce, expressed as acceleration (m/s²). */
+export function downforceAccel(speed: number, car: CarParams): number {
+  const v = Math.max(0, speed);
+  const downforce = Math.max(0, num(car.downforce, 6.5));
+  return (0.5 * AIR_DENSITY * downforce * v * v) / safeMass(car);
+}
+
+/** Power-limited longitudinal acceleration at a given speed (m/s²). */
+function powerAccel(speed: number, car: CarParams): number {
+  const power = Math.max(0, num(car.powerKw, 750)) * 1000;
+  if (power <= 0) return 0;
+  if (speed < 0.5) return Infinity;
+  return power / (safeMass(car) * speed);
+}
+
+/**
+ * Aerodynamic drag deceleration from the drag coefficient. Top speed is now
+ * emergent from power vs. drag; `vmaxKph` only acts as a hard safety cap.
+ */
+function dragDecel(speed: number, car: CarParams): number {
+  const cdA = Math.max(0, num(car.drag, 1.55));
+  return (0.5 * AIR_DENSITY * cdA * speed * speed) / safeMass(car);
+}
+
+/** Net longitudinal acceleration available from the engine at a given speed. */
+function driveAccel(speed: number, car: CarParams): number {
+  const traction =
+    Math.max(0, num(car.accel, 15)) +
+    TRACTION_DOWNFORCE_GAIN * downforceAccel(speed, car);
+  return (
+    Math.min(traction, powerAccel(speed, car)) -
+    dragDecel(speed, car) -
+    ROLLING_DECEL
+  );
+}
+
+/** Braking deceleration: mechanical grip plus downforce-enhanced tyres and drag. */
+function brakeDecel(speed: number, car: CarParams): number {
+  return (
+    Math.max(0, num(car.brake, 16)) +
+    BRAKE_DOWNFORCE_GAIN * downforceAccel(speed, car) +
+    dragDecel(speed, car)
+  );
+}
+
+export function lateralAccelForBanking(bankingDeg: number, mu: number): number {
+  const grip = Number.isFinite(mu) ? mu : 1.6;
+  const beta = Math.max(-45, Math.min(60, bankingDeg)) * DEG;
+  const tan = Math.tan(beta);
+  const denom = 1 - grip * tan;
+  if (denom < 0.15) return G * MAX_LATERAL_G;
+  return Math.min(G * MAX_LATERAL_G, Math.max(0, (G * (grip + tan)) / denom));
+}
+
+/**
+ * Maximum cornering speed where downforce grows with speed:
+ *   a_lat(v) = a_base + q·v²,   v² = R·a_lat(v)
+ * The closed-form solution avoids iterating and correctly makes fast corners
+ * effectively aero-limited instead of tyre-limited.
+ */
+function cornerSpeed(
+  curvature: number,
+  bankingDeg: number,
+  car: CarParams,
+): number {
+  const radius = Math.max(4, 1 / Math.max(1e-7, Math.abs(curvature)));
+  const base = lateralAccelForBanking(bankingDeg, car.mu);
+  const q =
+    (0.5 * AIR_DENSITY * Math.max(0, num(car.downforce, 6.5))) / safeMass(car);
+  const vmax = Math.max(5, num(car.vmaxKph, 340) / 3.6);
+
+  let vSquared: number;
+  const denom = 1 - q * radius;
+  if (denom <= 0.02) {
+    vSquared = Infinity;
+  } else {
+    vSquared = (base * radius) / denom;
+  }
+
+  // The tyre/aero package has a finite peak lateral load; do not let the
+  // quadratic downforce term run away in very fast corners.
+  if (q > 0 && base < G * MAX_LATERAL_G) {
+    vSquared = Math.min(vSquared, (G * MAX_LATERAL_G - base) / q);
+  }
+
+  return Math.min(vmax, Math.sqrt(Math.max(0, vSquared)));
+}
+
+function computeSpeeds(
+  profile: TrackProfile,
+  curvature: number[],
+  car: CarParams,
+  closed: boolean,
+): { speeds: number[]; lapTimeS: number; maxLateralG: number } {
+  const stations = profile.stations;
+  const n = stations.length;
+  const count = closed && n > 1 ? n - 1 : n;
+  if (count === 0) return { speeds: [], lapTimeS: 0, maxLateralG: 0 };
+
+  const vmax = Math.max(5, num(car.vmaxKph, 340) / 3.6);
+  const v = new Array<number>(count);
+  const dsEdge = new Array<number>(count);
+
+  for (let i = 0; i < count; i++) {
+    if (i < count - 1) {
+      dsEdge[i] = haversineM(stations[i], stations[i + 1]);
+    } else if (closed) {
+      dsEdge[i] = haversineM(stations[i], stations[0]);
+    } else {
+      dsEdge[i] = 0;
+    }
+
+    v[i] = cornerSpeed(curvature[i], stations[i].bankingDeg, car);
+  }
+
+  const passes = closed ? 6 : 1;
+  for (let pass = 0; pass < passes; pass++) {
+    // Forward: accelerate out of corners, including power fall-off with speed.
+    for (let step = 0; step < count; step++) {
+      if (!closed && step === 0) continue;
+      const i = step;
+      const prev = (i - 1 + count) % count;
+      const ds = dsEdge[prev];
+      if (ds <= 0) continue;
+      const grade = (stations[i].ele - stations[prev].ele) / ds;
+      let candidate = v[prev];
+      for (let k = 0; k < 3; k++) {
+        const avg = (v[prev] + candidate) * 0.5;
+        const net = driveAccel(avg, car) - G * grade;
+        candidate = Math.sqrt(Math.max(0, v[prev] * v[prev] + 2 * net * ds));
+      }
+      v[i] = Math.min(v[i], candidate, vmax);
+    }
+    // Backward: brake into corners, downforce raising the braking limit.
+    for (let step = count - 1; step >= 0; step--) {
+      if (!closed && step === count - 1) continue;
+      const i = step;
+      const next = (i + 1) % count;
+      const ds = dsEdge[i];
+      if (ds <= 0) continue;
+      const grade = (stations[next].ele - stations[i].ele) / ds;
+      let candidate = v[next];
+      for (let k = 0; k < 3; k++) {
+        const avg = (v[next] + candidate) * 0.5;
+        const brake = Math.max(0, brakeDecel(avg, car) + G * grade);
+        candidate = Math.sqrt(v[next] * v[next] + 2 * brake * ds);
+      }
+      v[i] = Math.min(v[i], candidate, vmax);
+    }
+  }
+
+  let lapTimeS = 0;
+  let maxLateralG = 0;
+  const edges = closed ? count : count - 1;
+  for (let i = 0; i < edges; i++) {
+    const next = (i + 1) % count;
+    const ds = dsEdge[i];
+    const avg = (v[i] + v[next]) * 0.5;
+    if (avg > 0.1 && ds > 0) lapTimeS += ds / avg;
+    maxLateralG = Math.max(maxLateralG, (v[i] * v[i] * Math.abs(curvature[i])) / G);
+  }
+  return { speeds: v, lapTimeS, maxLateralG };
+}
+
+function computeTelemetry(
+  profile: TrackProfile,
+  speeds: number[],
+  car: CarParams,
+  closed: boolean,
+): { longAccelMS2: number[]; throttle: number[]; brake: number[] } {
+  const stations = profile.stations;
+  const n = stations.length;
+  const count = closed && n > 1 ? n - 1 : n;
+  const longAccelMS2 = new Array<number>(n).fill(0);
+  const throttle = new Array<number>(n).fill(0);
+  const brake = new Array<number>(n).fill(0);
+  if (count < 2 || speeds.length === 0) {
+    return { longAccelMS2, throttle, brake };
+  }
+
+  const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+  const edges = closed ? count : count - 1;
+
+  for (let i = 0; i < edges; i++) {
+    const next = (i + 1) % count;
+    const ds = haversineM(stations[i], stations[next]);
+    if (ds <= 0.01) continue;
+
+    const v0 = speeds[i] ?? 0;
+    const v1 = speeds[next] ?? 0;
+    const avg = Math.max(0.1, (v0 + v1) * 0.5);
+    const accel = (v1 * v1 - v0 * v0) / (2 * ds);
+    longAccelMS2[i] = accel;
+
+    // Split the observed longitudinal acceleration into pedal inputs. The
+    // rolling/drag losses are always present, so subtract them before scaling
+    // by the engine or brake capability at the current speed.
+    const losses = dragDecel(avg, car) + ROLLING_DECEL;
+    const engineAvail = Math.max(0.25, driveAccel(avg, car) + losses);
+    const brakeAvail = Math.max(0.25, brakeDecel(avg, car) - losses);
+
+    if (accel >= 0) {
+      throttle[i] = clamp01((accel + losses) / engineAvail);
+      brake[i] = 0;
+    } else {
+      throttle[i] = 0;
+      brake[i] = clamp01((-accel - losses) / brakeAvail);
+    }
+  }
+
+  // The closing sample duplicates station 0 on a closed lap.
+  if (closed && n > 1) {
+    longAccelMS2[n - 1] = longAccelMS2[0];
+    throttle[n - 1] = throttle[0];
+    brake[n - 1] = brake[0];
+  }
+
+  return { longAccelMS2, throttle, brake };
+}
+
+function detectCorners(
+  profile: TrackProfile,
+  curvature: number[],
+  speedKph: number[],
+  closed: boolean,
+): Corner[] {
+  const stations = profile.stations;
+  const n = stations.length;
+  const count = closed && n > 1 ? n - 1 : n;
+  if (count < 2) return [];
+
+  const radiusAt = (i: number) => 1 / Math.max(1e-7, Math.abs(curvature[i]));
+  const corners: Corner[] = [];
+  let start = -1;
+
+  const finish = (from: number, to: number) => {
+    if (to <= from) return;
+    if (stations[to].s - stations[from].s < 5) return;
+    let apex = from;
+    let minRadius = Infinity;
+    let minSpeed = Infinity;
+    for (let i = from; i <= to; i++) {
+      const r = radiusAt(i);
+      if (r < minRadius) {
+        minRadius = r;
+        apex = i;
+      }
+      minSpeed = Math.min(minSpeed, speedKph[i]);
+    }
+    corners.push({
+      startS: stations[from].s,
+      endS: stations[to].s,
+      apexS: stations[apex].s,
+      minRadiusM: minRadius,
+      minSpeedKph: minSpeed,
+      direction: curvature[apex] >= 0 ? "right" : "left",
+    });
+  };
+
+  for (let i = 0; i < count; i++) {
+    const isCorner = radiusAt(i) < 250;
+    if (isCorner && start < 0) start = i;
+    if (!isCorner && start >= 0) {
+      finish(start, i - 1);
+      start = -1;
+    }
+  }
+  if (start >= 0) finish(start, count - 1);
+
+  return corners;
+}
+
+export function analyzeTrack(
+  points: TrackPoint[],
+  closed: boolean,
+  car: CarParams,
+  options: AnalyzeOptions = {},
+): TrackAnalysis {
+  if (points.length < 2) return EMPTY;
+
+  const terrain = options.terrain ?? [];
+  const startS = options.startS ?? null;
+  const kerbs = options.kerbs ?? [];
+  const runoffs = options.runoffs ?? [];
+  const structures = options.structures ?? [];
+  const lineSettings = options.lineSettings ?? DEFAULT_LINE_SETTINGS;
+
+  const profile = buildProfile(points, closed, terrain, structures);
+  const limits = combineSideLimits(
+    profile.stations.length,
+    buildKerbLimits(profile.stations, kerbs),
+    buildRunoffLimits(profile.stations, runoffs),
+  );
+  const {
+    points: line,
+    curvature: lineCurvature,
+    cost: lineCost,
+  } = computeRacingLine(profile.stations, closed, limits, lineSettings);
+  const { speeds, lapTimeS, maxLateralG } = computeSpeeds(
+    profile,
+    lineCurvature,
+    car,
+    closed,
+  );
+  const { longAccelMS2, throttle, brake } = computeTelemetry(
+    profile,
+    speeds,
+    car,
+    closed,
+  );
+
+  const n = profile.stations.length;
+  const speedKph = new Array<number>(n).fill(0);
+  const count = closed && n > 1 ? n - 1 : n;
+  for (let i = 0; i < n; i++) speedKph[i] = (speeds[i % count] ?? 0) * 3.6;
+
+  let topSpeedKph = 0;
+  let minRadiusM = Infinity;
+  for (let i = 0; i < count; i++) {
+    topSpeedKph = Math.max(topSpeedKph, speedKph[i]);
+    minRadiusM = Math.min(minRadiusM, 1 / Math.max(1e-7, Math.abs(lineCurvature[i])));
+  }
+
+  const detected = detectCorners(profile, lineCurvature, speedKph, closed);
+  const origin = startS === null ? 0 : Math.max(0, Math.min(profile.lengthM, startS));
+  const corners =
+    profile.lengthM > 0
+      ? detected
+          .map((corner) => ({
+            corner,
+            distance: (corner.apexS - origin + profile.lengthM) % profile.lengthM,
+          }))
+          .sort((a, b) => a.distance - b.distance)
+          .map((item) => item.corner)
+      : detected;
+
+  const { warnings, crossings } = validateTrack(
+    profile.stations,
+    closed,
+    structures,
+  );
+
+  return {
+    profile,
+    line,
+    lineCurvature,
+    lineCost,
+    lineMode: lineSettings.mode,
+    lineSeed: lineSettings.seed,
+    lineIterations: lineSettings.iterations,
+    speedKph,
+    longAccelMS2,
+    throttle,
+    brake,
+    lapTimeS,
+    topSpeedKph,
+    avgSpeedKph: lapTimeS > 0 ? (profile.lengthM / lapTimeS) * 3.6 : 0,
+    maxLateralG,
+    corners,
+    minRadiusM: Number.isFinite(minRadiusM) ? minRadiusM : 0,
+    warnings,
+    crossings,
+  };
+}
+
+export { G };

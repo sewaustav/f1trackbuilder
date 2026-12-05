@@ -1,0 +1,363 @@
+import { bearingDeg, haversineM } from "../geometry/geo";
+import {
+  DEFAULT_LINE_SETTINGS,
+  type LatLon,
+  type RacingLineSettings,
+} from "../model/types";
+import type { ProfileStation } from "./profile";
+import type { SideLimits } from "./kerbs";
+
+const DEG = Math.PI / 180;
+const M_PER_DEG_LAT = 110540;
+const M_PER_DEG_LON_EQ = 111320;
+
+export interface RacingPoint extends LatLon {
+  offsetM: number;
+}
+
+export interface RacingLine {
+  points: RacingPoint[];
+  curvature: number[];
+  offsets: number[];
+  /** Sum of squared curvature along the lap, smaller is smoother. */
+  cost: number;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+/** Smooths signed curvature with a small moving window, preserving the sign. */
+function smoothCurvature(
+  values: number[],
+  count: number,
+  closed: boolean,
+  radius: number,
+): number[] {
+  const out = new Array<number>(count).fill(0);
+  if (count === 0) return out;
+  for (let i = 0; i < count; i++) {
+    let sum = 0;
+    let weight = 0;
+    for (let k = -radius; k <= radius; k++) {
+      const index = closed
+        ? (i + k + count) % count
+        : clamp(i + k, 0, count - 1);
+      const w = radius + 1 - Math.abs(k);
+      sum += values[index] * w;
+      weight += w;
+    }
+    out[i] = weight > 0 ? sum / weight : values[i];
+  }
+  return out;
+}
+
+/**
+ * Approximate minimum-curvature line. Offsets are optimized directly in a local
+ * metric frame with annealed coordinate descent, so the objective is the
+ * curvature of the resulting line rather than a heuristic offset target.
+ * Kerbs and run-off zones widen (or narrow) the usable envelope per side.
+ * Deterministic for a given seed + settings.
+ */
+export function computeRacingOffsets(
+  stations: ProfileStation[],
+  closed: boolean,
+  limits?: SideLimits,
+  settings: RacingLineSettings = DEFAULT_LINE_SETTINGS,
+): number[] {
+  const n = stations.length;
+  if (n === 0) return [];
+  const count = closed && n > 1 ? n - 1 : n;
+  if (count < 2) return new Array<number>(n).fill(0);
+
+  // Local equirectangular frame (meters, x=east, y=north) for fast curvature.
+  const lat0 = stations[0].lat;
+  const lon0 = stations[0].lon;
+  const lonScale = M_PER_DEG_LON_EQ * Math.cos(lat0 * DEG);
+  const mx = new Float64Array(n);
+  const my = new Float64Array(n);
+  const cosH = new Float64Array(n);
+  const sinH = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    mx[i] = (stations[i].lon - lon0) * lonScale;
+    my[i] = (stations[i].lat - lat0) * M_PER_DEG_LAT;
+    const rad = stations[i].headingDeg * DEG;
+    cosH[i] = Math.cos(rad);
+    sinH[i] = Math.sin(rad);
+  }
+
+  const minOffset = new Float64Array(n);
+  const maxOffset = new Float64Array(n);
+  const target = new Float64Array(n);
+
+  const length = count > 1 ? stations[count - 1].s - stations[0].s : 0;
+  const dsAvg = length > 0 ? length / (count - 1) : 4;
+  const mode = settings.mode ?? "curvature";
+  const curvature = stations.map((st) => st.curvature);
+  const smoothed = smoothCurvature(curvature, count, closed, 2);
+  const lookahead =
+    mode === "late-apex"
+      ? Math.max(1, Math.round(22 / Math.max(0.5, dsAvg)))
+      : 0;
+
+  const seed = settings.seed ?? 0;
+
+  for (let i = 0; i < n; i++) {
+    const u = i % count;
+    const st = stations[i];
+    const safeHalf =
+      Number.isFinite(st.radiusM) && st.radiusM > 0
+        ? Math.min(st.widthM * 0.5, st.radiusM * 0.85)
+        : st.widthM * 0.5;
+    // Keep the car body inside the surface plus any kerb / run-off allowance.
+    const base = Math.max(0, safeHalf - 1.6);
+    const rightLimit = Math.max(0.25, base + (limits?.right[u] ?? 0));
+    const leftLimit = Math.max(0.25, base + (limits?.left[u] ?? 0));
+    minOffset[i] = -leftLimit;
+    maxOffset[i] = rightLimit;
+
+    const c = smoothed[(u + lookahead) % count];
+    const strength =
+      mode === "shortest"
+        ? Math.abs(c) > 4e-4
+          ? 1
+          : 0
+        : Math.min(1, Math.abs(c) * 90);
+    const side = c >= 0 ? rightLimit : leftLimit;
+    let desired = Math.sign(c) * side * strength;
+    if (seed !== 0) {
+      // A low-frequency deterministic wave (≈70 m) lets the recalculate button
+      // explore another starting basin without introducing sample-rate zig-zags.
+      desired += 0.15 * Math.sin((st.s / 70 + seed * 1.618) * Math.PI * 2);
+    }
+    target[i] = clamp(desired, minOffset[i], maxOffset[i]);
+  }
+
+  const offsets = new Float64Array(n);
+  for (let i = 0; i < n; i++) offsets[i] = target[i];
+
+  const pointX = (index: number, offset: number) =>
+    mx[index] + cosH[index] * offset;
+  const pointY = (index: number, offset: number) =>
+    my[index] - sinH[index] * offset;
+
+  const localCost = (
+    prev: number,
+    u: number,
+    next: number,
+    candidate: number,
+  ): number => {
+    const ax = pointX(prev, offsets[prev]);
+    const ay = pointY(prev, offsets[prev]);
+    const bx = pointX(u, candidate);
+    const by = pointY(u, candidate);
+    const cx = pointX(next, offsets[next]);
+    const cy = pointY(next, offsets[next]);
+
+    const abx = bx - ax;
+    const aby = by - ay;
+    const bcx = cx - bx;
+    const bcy = cy - by;
+    const cax = ax - cx;
+    const cay = ay - cy;
+    const cross = abx * bcy - aby * bcx;
+    const ab = Math.hypot(abx, aby);
+    const bc = Math.hypot(bcx, bcy);
+    const ca = Math.hypot(cax, cay);
+    const denominator = ab * bc * ca;
+    const curvature = denominator > 1e-9 ? (2 * cross) / denominator : 0;
+
+    // Smoothness plus a weak pull toward the desired target keeps the solver
+    // stable when several offsets have nearly equal curvature.
+    const neighbor = (offsets[prev] + offsets[next]) * 0.5;
+    const smoothPenalty = 0.0025 * (candidate - neighbor) ** 2;
+    const targetPenalty = 0.00001 * (candidate - target[u]) ** 2;
+    return curvature * curvature + smoothPenalty + targetPenalty;
+  };
+
+  const iterations = clamp(settings.iterations ?? 64, 8, 200);
+  for (let iter = 0; iter < iterations; iter++) {
+    const progress = iterations > 1 ? iter / (iterations - 1) : 1;
+    const step = 2.6 * (1 - progress) + 0.12;
+    const reverse = iter % 2 === 1;
+
+    for (let k = 0; k < count; k++) {
+      const u = reverse ? count - 1 - k : k;
+      const prev = closed ? (u - 1 + count) % count : Math.max(0, u - 1);
+      const next = closed ? (u + 1) % count : Math.min(count - 1, u + 1);
+      if (prev === u || next === u) continue;
+
+      const current = offsets[u];
+      const candidates = [
+        current,
+        clamp(current - step, minOffset[u], maxOffset[u]),
+        clamp(current + step, minOffset[u], maxOffset[u]),
+        target[u],
+      ];
+
+      let best = current;
+      let bestCost = localCost(prev, u, next, current);
+      for (let c = 1; c < candidates.length; c++) {
+        const candidate = candidates[c];
+        const cost = localCost(prev, u, next, candidate);
+        if (cost < bestCost - 1e-12) {
+          bestCost = cost;
+          best = candidate;
+        }
+      }
+      offsets[u] = best;
+    }
+  }
+
+  // Remove residual sample-rate ripples: a racing line cannot physically
+  // oscillate every few metres. Blend a longer distance-weighted average back
+  // into the optimized offsets while respecting the drivable envelope.
+  const smoothRadius = Math.max(1, Math.round(22 / Math.max(0.5, dsAvg)));
+  for (let pass = 0; pass < 3; pass++) {
+    const src = Array.from(offsets);
+    for (let i = 0; i < count; i++) {
+      let sum = 0;
+      let weight = 0;
+      for (let k = -smoothRadius; k <= smoothRadius; k++) {
+        const j = closed ? (i + k + count) % count : clamp(i + k, 0, count - 1);
+        const w = smoothRadius + 1 - Math.abs(k);
+        sum += src[j] * w;
+        weight += w;
+      }
+      const averaged = weight > 0 ? sum / weight : src[i];
+      offsets[i] = clamp(
+        0.7 * averaged + 0.3 * src[i],
+        minOffset[i],
+        maxOffset[i],
+      );
+    }
+  }
+
+  // Limit how fast the line can move across the track. Without this the
+  // coordinate descent can jump from the inside to the outside between two
+  // closely spaced samples at a hairpin, creating a fictitious 5 m radius that
+  // collapses the calculated corner speed.
+  const maxSlope = 0.15; // metres of lateral shift per metre travelled
+  for (let pass = 0; pass < 4; pass++) {
+    if (closed) {
+      for (let i = 1; i < count; i++) {
+        const ds = Math.max(0.01, stations[i].s - stations[i - 1].s);
+        const limit = maxSlope * ds;
+        offsets[i] = clamp(
+          offsets[i],
+          Math.max(minOffset[i], offsets[i - 1] - limit),
+          Math.min(maxOffset[i], offsets[i - 1] + limit),
+        );
+      }
+      for (let i = count - 1; i >= 0; i--) {
+        const prev = (i - 1 + count) % count;
+        const ds =
+          i === 0
+            ? Math.max(0.01, stations[0].s + length - stations[count - 1].s)
+            : Math.max(0.01, stations[i].s - stations[prev].s);
+        const limit = maxSlope * ds;
+        offsets[i] = clamp(
+          offsets[i],
+          Math.max(minOffset[i], offsets[prev] - limit),
+          Math.min(maxOffset[i], offsets[prev] + limit),
+        );
+      }
+    } else {
+      for (let i = 1; i < count; i++) {
+        const ds = Math.max(0.01, stations[i].s - stations[i - 1].s);
+        const limit = maxSlope * ds;
+        offsets[i] = clamp(
+          offsets[i],
+          Math.max(minOffset[i], offsets[i - 1] - limit),
+          Math.min(maxOffset[i], offsets[i - 1] + limit),
+        );
+      }
+      for (let i = count - 2; i >= 0; i--) {
+        const ds = Math.max(0.01, stations[i + 1].s - stations[i].s);
+        const limit = maxSlope * ds;
+        offsets[i] = clamp(
+          offsets[i],
+          Math.max(minOffset[i], offsets[i + 1] - limit),
+          Math.min(maxOffset[i], offsets[i + 1] + limit),
+        );
+      }
+    }
+  }
+
+  // The closing sample duplicates the first one.
+  for (let i = count; i < n; i++) offsets[i] = offsets[i - count];
+  return Array.from(offsets);
+}
+
+function offsetLatLon(st: ProfileStation, offsetM: number): LatLon {
+  const rad = st.headingDeg * DEG;
+  // Right-hand normal of a clockwise bearing: east = cos(h), north = -sin(h).
+  const north = -Math.sin(rad) * offsetM;
+  const east = Math.cos(rad) * offsetM;
+  const lat = st.lat + north / M_PER_DEG_LAT;
+  const lon = st.lon + east / (M_PER_DEG_LON_EQ * Math.cos(st.lat * DEG));
+  return { lat, lon };
+}
+
+/** Signed curvature (1/m) for a polyline sampled from the track. */
+export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
+  const n = points.length;
+  if (n === 0) return [];
+  const count = closed && n > 1 ? n - 1 : n;
+  const curv = new Array<number>(n).fill(0);
+  // Look a few metres fore/aft so that sample-rate noise and lateral offsets do
+  // not create imaginary 1 m radius spikes in the speed solver.
+  const lookM = 4;
+
+  for (let i = 0; i < count; i++) {
+    let jPrev = i;
+    let dPrev = 0;
+    while (dPrev < lookM) {
+      const j = closed ? (jPrev - 1 + count) % count : Math.max(0, jPrev - 1);
+      if (j === jPrev) break;
+      dPrev += haversineM(points[jPrev], points[j]);
+      jPrev = j;
+    }
+    let jNext = i;
+    let dNext = 0;
+    while (dNext < lookM) {
+      const j = closed ? (jNext + 1) % count : Math.min(count - 1, jNext + 1);
+      if (j === jNext) break;
+      dNext += haversineM(points[jNext], points[j]);
+      jNext = j;
+    }
+    const arc = dPrev + dNext;
+    if (arc < 0.05) continue;
+    const dTheta =
+      ((bearingDeg(points[i], points[jNext]) -
+        bearingDeg(points[jPrev], points[i]) +
+        540) %
+        360) -
+      180;
+    curv[i] = (dTheta * DEG) / arc;
+  }
+  for (let i = count; i < n; i++) curv[i] = curv[i - count];
+  return curv;
+}
+
+export function computeRacingLine(
+  stations: ProfileStation[],
+  closed: boolean,
+  limits?: SideLimits,
+  settings?: RacingLineSettings,
+): RacingLine {
+  const offsets = computeRacingOffsets(stations, closed, limits, settings);
+  const points = stations.map((st, i) => ({
+    ...offsetLatLon(st, offsets[i]),
+    offsetM: offsets[i],
+  }));
+  const curvature = curvatureSeries(points, closed);
+  const count = closed && points.length > 1 ? points.length - 1 : points.length;
+  let cost = 0;
+  for (let i = 0; i < count; i++) {
+    const next = closed ? (i + 1) % count : Math.min(count - 1, i + 1);
+    const ds = haversineM(points[i], points[next]);
+    cost += curvature[i] * curvature[i] * ds;
+  }
+  return { points, curvature, offsets, cost };
+}

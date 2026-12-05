@@ -1,0 +1,299 @@
+import { bearingDeg, haversineM } from "../geometry/geo";
+import { CATMULL_SAMPLES, sampleTrack } from "../geometry/spline";
+import type { TerrainSample, TrackPoint, TrackStructure } from "../model/types";
+import { structureDeltaAt } from "./structures";
+
+const DEG = Math.PI / 180;
+
+export interface ProfileStation {
+  /** distance from the start along the centerline, meters */
+  s: number;
+  lat: number;
+  lon: number;
+  headingDeg: number;
+  /** elevation from DEM only */
+  terrain: number;
+  /** final elevation after manual corrections */
+  ele: number;
+  /** grade in percent, positive uphill */
+  gradePct: number;
+  bankingDeg: number;
+  widthM: number;
+  /** signed curvature, 1/m; positive = right turn */
+  curvature: number;
+  radiusM: number;
+  controlIndex: number | null;
+}
+
+export interface TrackProfile {
+  stations: ProfileStation[];
+  lengthM: number;
+  ascentM: number;
+  descentM: number;
+  minEle: number;
+  maxEle: number;
+  maxGradePct: number;
+  maxBankingDeg: number;
+  /** distance at each control point (same order as `points`) */
+  controlS: number[];
+  controlTerrain: number[];
+  controlEle: number[];
+}
+
+function emptyProfile(): TrackProfile {
+  return {
+    stations: [],
+    lengthM: 0,
+    ascentM: 0,
+    descentM: 0,
+    minEle: 0,
+    maxEle: 0,
+    maxGradePct: 0,
+    maxBankingDeg: 0,
+    controlS: [],
+    controlTerrain: [],
+    controlEle: [],
+  };
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function smoothstep(t: number): number {
+  return t * t * (3 - 2 * t);
+}
+
+function normalizeDeg(d: number): number {
+  let v = d % 360;
+  if (v > 180) v -= 360;
+  if (v < -180) v += 360;
+  return v;
+}
+
+/** Linear interpolation of DEM elevation at distance `s`. */
+export function terrainElevationAt(s: number, samples: TerrainSample[]): number {
+  if (samples.length === 0) return 0;
+  if (samples.length === 1) return samples[0].ele;
+  if (s <= samples[0].s) return samples[0].ele;
+  const last = samples[samples.length - 1];
+  if (s >= last.s) return last.ele;
+
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].s <= s) lo = mid;
+    else hi = mid;
+  }
+  const a = samples[lo];
+  const b = samples[hi];
+  if (b.s <= a.s) return a.ele;
+  const t = (s - a.s) / (b.s - a.s);
+  return a.ele + (b.ele - a.ele) * t;
+}
+
+/**
+ * Smooth interpolation of a per-control-point value along the track.
+ * `distances` must be ascending and start at 0.
+ */
+export function interpolateControl(
+  s: number,
+  distances: number[],
+  values: number[],
+  closed: boolean,
+  length: number,
+): number {
+  const n = distances.length;
+  if (n === 0) return 0;
+  if (n === 1) return values[0];
+
+  if (closed) {
+    let i = 0;
+    for (let k = 0; k < n; k++) {
+      if (distances[k] <= s) i = k;
+      else break;
+    }
+    const next = (i + 1) % n;
+    const s0 = distances[i];
+    const s1 = next === 0 ? length : distances[next];
+    if (s1 <= s0) return values[next];
+    const t = smoothstep(clamp01((s - s0) / (s1 - s0)));
+    return values[i] + (values[next] - values[i]) * t;
+  }
+
+  if (s <= distances[0]) return values[0];
+  if (s >= distances[n - 1]) return values[n - 1];
+  let i = n - 2;
+  for (let k = 0; k < n - 1; k++) {
+    if (distances[k + 1] > s) {
+      i = k;
+      break;
+    }
+  }
+  const t = smoothstep(clamp01((s - distances[i]) / (distances[i + 1] - distances[i])));
+  return values[i] + (values[i + 1] - values[i]) * t;
+}
+
+/** Effective elevation of a control point given DEM elevation under it. */
+export function effectiveControlElevation(point: TrackPoint, terrainEle: number): number {
+  if (point.eleMode === "manual" && point.eleManual !== null) return point.eleManual;
+  if (point.eleMode === "relative") return terrainEle + (point.eleManual ?? 0);
+  return terrainEle;
+}
+
+export function buildProfile(
+  points: TrackPoint[],
+  closed: boolean,
+  terrain: TerrainSample[],
+  structures: TrackStructure[] = [],
+): TrackProfile {
+  const samples = sampleTrack(points, closed);
+  const n = samples.length;
+  if (n === 0 || points.length === 0) return emptyProfile();
+
+  const s: number[] = new Array(n);
+  s[0] = 0;
+  for (let i = 1; i < n; i++) s[i] = s[i - 1] + haversineM(samples[i - 1], samples[i]);
+  const length = s[n - 1];
+  const count = closed && n > 1 ? n - 1 : n;
+
+  const controlS = points.map((_, i) => s[Math.min(i * CATMULL_SAMPLES, n - 1)]);
+  const controlTerrain = controlS.map((d) => terrainElevationAt(d, terrain));
+  const controlEle = points.map((p, i) =>
+    effectiveControlElevation(p, controlTerrain[i]),
+  );
+  const corrections = controlEle.map((e, i) => e - controlTerrain[i]);
+
+  const controlAt = new Map<number, number>();
+  points.forEach((_, i) => {
+    const sampleIndex = Math.min(i * CATMULL_SAMPLES, n - 1);
+    if (!controlAt.has(sampleIndex)) controlAt.set(sampleIndex, i);
+  });
+
+  const stationEle: number[] = new Array(n);
+  const stationTerrain: number[] = new Array(n);
+  const stationBanking: number[] = new Array(n);
+  const stationWidth: number[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const base = terrainElevationAt(s[i], terrain);
+    stationTerrain[i] = base;
+    stationEle[i] =
+      base +
+      interpolateControl(s[i], controlS, corrections, closed, length) +
+      structureDeltaAt(s[i], structures, length, closed);
+    stationBanking[i] = interpolateControl(
+      s[i],
+      controlS,
+      points.map((p) => p.bankingDeg),
+      closed,
+      length,
+    );
+    stationWidth[i] = interpolateControl(
+      s[i],
+      controlS,
+      points.map((p) => p.widthM),
+      closed,
+      length,
+    );
+  }
+
+  const edgeDistance = (from: number, to: number): number => {
+    if (to > from) return s[to] - s[from];
+    if (closed) return length - s[from] + s[to];
+    return 0;
+  };
+
+  const stations: ProfileStation[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const u = count > 0 ? i % count : 0;
+    let prev = (u - 1 + count) % count;
+    let next = (u + 1) % count;
+    let endpoint = false;
+    if (!closed) {
+      if (u === 0) {
+        prev = 0;
+        next = Math.min(1, count - 1);
+        endpoint = true;
+      } else if (u === count - 1) {
+        prev = Math.max(0, count - 2);
+        next = count - 1;
+        endpoint = true;
+      }
+    }
+
+    let curvature = 0;
+    let gradePct = 0;
+    let headingDeg = 0;
+
+    if (count > 1) {
+      if (!closed && endpoint) {
+        headingDeg = bearingDeg(samples[prev], samples[next]);
+        if (samples[prev] !== samples[next]) {
+          const ds = haversineM(samples[prev], samples[next]);
+          if (ds > 0.01) {
+            gradePct = ((stationEle[next] - stationEle[prev]) / ds) * 100;
+          }
+        }
+      } else {
+        headingDeg = bearingDeg(samples[u], samples[next]);
+        const ds = edgeDistance(prev, next);
+        if (ds > 0.01) {
+          const hPrev = bearingDeg(samples[prev], samples[u]);
+          const hNext = bearingDeg(samples[u], samples[next]);
+          const dTheta = normalizeDeg(hNext - hPrev) * DEG;
+          curvature = dTheta / ds;
+          gradePct = ((stationEle[next] - stationEle[prev]) / ds) * 100;
+        }
+      }
+    }
+
+    const radiusM = Math.abs(curvature) < 1e-7 ? 1e7 : 1 / Math.abs(curvature);
+    stations[i] = {
+      s: s[i],
+      lat: samples[i].lat,
+      lon: samples[i].lon,
+      headingDeg,
+      terrain: stationTerrain[i],
+      ele: stationEle[i],
+      gradePct,
+      bankingDeg: stationBanking[i],
+      widthM: stationWidth[i],
+      curvature,
+      radiusM: Math.min(radiusM, 1e7),
+      controlIndex: controlAt.get(i) ?? null,
+    };
+  }
+
+  let ascentM = 0;
+  let descentM = 0;
+  let minEle = Infinity;
+  let maxEle = -Infinity;
+  let maxGradePct = 0;
+  let maxBankingDeg = 0;
+  for (let i = 0; i < n; i++) {
+    const delta = stationEle[i] - (i === 0 ? stationEle[0] : stationEle[i - 1]);
+    if (i > 0) {
+      if (delta > 0) ascentM += delta;
+      else descentM -= delta;
+    }
+    minEle = Math.min(minEle, stationEle[i]);
+    maxEle = Math.max(maxEle, stationEle[i]);
+    maxGradePct = Math.max(maxGradePct, Math.abs(stations[i].gradePct));
+    maxBankingDeg = Math.max(maxBankingDeg, Math.abs(stations[i].bankingDeg));
+  }
+
+  return {
+    stations,
+    lengthM: length,
+    ascentM,
+    descentM,
+    minEle: Number.isFinite(minEle) ? minEle : 0,
+    maxEle: Number.isFinite(maxEle) ? maxEle : 0,
+    maxGradePct,
+    maxBankingDeg,
+    controlS,
+    controlTerrain,
+    controlEle,
+  };
+}

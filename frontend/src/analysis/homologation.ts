@@ -1,0 +1,126 @@
+import type { TrackAnalysis } from "./analyze";
+import type {
+  PitLane,
+  TrackPoint,
+  TrackStructure,
+} from "../model/types";
+
+/** FIA circuit grades. Kept as a string union so it can be extended later. */
+export type FiaGrade = "1" | "2" | "3" | "T1" | "T2";
+
+export type HomologationStatus = "pass" | "warn" | "fail";
+
+export interface HomologationCheck {
+  id: string;
+  title: string;
+  status: HomologationStatus;
+  detail: string;
+}
+
+export interface HomologationReport {
+  /** Provisional grade from the checks below; the final grade needs the full FIA rule set. */
+  provisionalGrade: FiaGrade | null;
+  checks: HomologationCheck[];
+  pass: number;
+  warn: number;
+  fail: number;
+}
+
+export interface HomologationInput {
+  closed: boolean;
+  points: TrackPoint[];
+  structures: TrackStructure[];
+  pitLane: PitLane;
+}
+
+function minWidthM(analysis: TrackAnalysis): number {
+  let min = Infinity;
+  for (const station of analysis.profile.stations) {
+    min = Math.min(min, station.widthM);
+  }
+  return Number.isFinite(min) ? min : 0;
+}
+
+/**
+ * First pass of an FIA-grade checker. It intentionally produces a provisional
+ * result: the interfaces and check list are the extension point for the full
+ * homologation rule set (kerb radii, run-off depth, barriers, paddock, etc.).
+ */
+export function runHomologation(
+  input: HomologationInput,
+  analysis: TrackAnalysis,
+): HomologationReport {
+  const checks: HomologationCheck[] = [];
+  const lengthM = analysis.profile.lengthM;
+  const widthM = minWidthM(analysis);
+  const uncovered = analysis.crossings.filter((crossing) => !crossing.covered).length;
+  const pitLength = input.pitLane.points.length;
+
+  checks.push({
+    id: "closed-circuit",
+    title: "Замкнутый круг",
+    status: input.closed ? "pass" : "fail",
+    detail: input.closed ? "Трасса замкнута" : "Для омологации нужен замкнутый круг",
+  });
+
+  checks.push({
+    id: "length",
+    title: "Длина круга",
+    status: lengthM >= 3500 ? "pass" : lengthM >= 2500 ? "warn" : "fail",
+    detail: `${Math.round(lengthM)} м (ориентир Grade 1 — от 3500 м)`,
+  });
+
+  checks.push({
+    id: "width",
+    title: "Минимальная ширина",
+    status: widthM >= 12 ? "pass" : widthM >= 10 ? "warn" : "fail",
+    detail: `${widthM.toFixed(1)} м (ориентир Grade 1 — от 12 м)`,
+  });
+
+  checks.push({
+    id: "crossings",
+    title: "Пересечения трассы",
+    status: uncovered === 0 ? "pass" : "fail",
+    detail:
+      uncovered === 0
+        ? `Все пересечения закрыты (${analysis.crossings.length})`
+        : `${uncovered} пересечений без моста или тоннеля`,
+  });
+
+  checks.push({
+    id: "runoff",
+    title: "Зоны вылета",
+    status: analysis.profile.stations.length === 0 ? "warn" : "pass",
+    detail: "Базовая проверка наличия; расширенные нормы — в следующей итерации",
+  });
+
+  checks.push({
+    id: "pit-lane",
+    title: "Пит-лейн и лимитатор",
+    status:
+      pitLength >= 2 && input.pitLane.limiterStartM !== null
+        ? "pass"
+        : pitLength >= 2
+          ? "warn"
+          : "fail",
+    detail:
+      pitLength >= 2
+        ? input.pitLane.limiterStartM !== null
+          ? `Лимитатор на ${Math.round(input.pitLane.limiterStartM)} м`
+          : "Пит-лейн есть, но лимитатор не задан"
+        : "Пит-лейн не задан",
+  });
+
+  const pass = checks.filter((check) => check.status === "pass").length;
+  const warn = checks.filter((check) => check.status === "warn").length;
+  const fail = checks.filter((check) => check.status === "fail").length;
+
+  let provisionalGrade: FiaGrade | null = null;
+  if (fail === 0) {
+    if (lengthM >= 3500 && widthM >= 12) provisionalGrade = "1";
+    else if (lengthM >= 3000 && widthM >= 10) provisionalGrade = "2";
+    else provisionalGrade = "3";
+  }
+
+  return { provisionalGrade, checks, pass, warn, fail };
+}

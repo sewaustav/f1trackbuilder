@@ -1,0 +1,167 @@
+import type { TrackAnalysis } from "../analysis/analyze";
+import {
+  buildKerbs,
+  buildRunoffs,
+  buildStructures,
+  buildTimingLine,
+  buildTrackPolygon,
+} from "../geometry/trackShape";
+import { buildPitLaneLine } from "../geometry/pitLane";
+import type { TrackProject } from "../model/types";
+
+/**
+ * Export extension point. Adding a format is a matter of adding an entry here
+ * and implementing the matching branch in `exportTrack`.
+ */
+export type ExportFormat = "geojson" | "gpx" | "kml" | "svg" | "obj" | "f1tb";
+
+export interface ExportFormatInfo {
+  id: ExportFormat;
+  label: string;
+  extension: string;
+  mime: string;
+  description: string;
+  ready: boolean;
+}
+
+export const EXPORT_FORMATS: ExportFormatInfo[] = [
+  {
+    id: "geojson",
+    label: "GeoJSON",
+    extension: ".geojson",
+    mime: "application/geo+json",
+    description: "Трасса, поребрики, зоны вылета, сооружения и пит-лейн слоями.",
+    ready: true,
+  },
+  {
+    id: "gpx",
+    label: "GPX",
+    extension: ".gpx",
+    mime: "application/gpx+xml",
+    description: "Трек для GPS-устройств и симуляторов.",
+    ready: false,
+  },
+  {
+    id: "kml",
+    label: "KML",
+    extension: ".kml",
+    mime: "application/vnd.google-earth.kml+xml",
+    description: "Просмотр в Google Earth.",
+    ready: false,
+  },
+  {
+    id: "svg",
+    label: "SVG",
+    extension: ".svg",
+    mime: "image/svg+xml",
+    description: "Векторная схема трассы для печати и презентаций.",
+    ready: false,
+  },
+  {
+    id: "obj",
+    label: "OBJ",
+    extension: ".obj",
+    mime: "model/obj",
+    description: "3D-меш поверхности трассы для рендера.",
+    ready: false,
+  },
+  {
+    id: "f1tb",
+    label: "Проект F1TB",
+    extension: ".f1tb.json",
+    mime: "application/json",
+    description: "Полный проект со всеми параметрами редактора.",
+    ready: false,
+  },
+];
+
+export interface ExportInput {
+  project: TrackProject;
+  analysis: TrackAnalysis;
+}
+
+interface GeoJsonFeature {
+  type: "Feature";
+  properties: Record<string, unknown>;
+  geometry: unknown;
+}
+
+/** Ready-to-use GeoJSON export. Other formats plug into the same switch. */
+export function exportTrack(format: ExportFormat, input: ExportInput): string {
+  if (format !== "geojson") {
+    const info = EXPORT_FORMATS.find((item) => item.id === format);
+    throw new Error(`Формат ${info?.label ?? format} пока не реализован`);
+  }
+
+  const { project, analysis } = input;
+  const stations = analysis.profile.stations;
+  const closed = project.closed;
+  const features: GeoJsonFeature[] = [];
+
+  if (stations.length >= 2) {
+    const ring = buildTrackPolygon(stations, closed);
+    if (ring.length >= 4) {
+      features.push({
+        type: "Feature",
+        properties: { layer: "track-surface", lengthM: analysis.profile.lengthM },
+        geometry: { type: "Polygon", coordinates: [ring] },
+      });
+    }
+  }
+
+  for (const feature of buildKerbs(stations, project.kerbs ?? [], closed).features) {
+    features.push({ ...feature, properties: { layer: "kerb", ...feature.properties } });
+  }
+  for (const feature of buildRunoffs(stations, project.runoffs ?? [], closed).features) {
+    features.push({ ...feature, properties: { layer: "runoff", ...feature.properties } });
+  }
+  for (const feature of buildStructures(stations, project.structures ?? [], closed).features) {
+    features.push({ ...feature, properties: { layer: "structure", ...feature.properties } });
+  }
+
+  const startLine = buildTimingLine(stations, closed, project.startS ?? null);
+  for (const feature of startLine.features) {
+    features.push({ ...feature, properties: { layer: "start-line" } });
+  }
+  const finishLine = buildTimingLine(stations, closed, project.finishS ?? null);
+  for (const feature of finishLine.features) {
+    features.push({ ...feature, properties: { layer: "finish-line" } });
+  }
+
+  if (project.pitLane) {
+    for (const feature of buildPitLaneLine(project.pitLane).features) {
+      features.push({ ...feature, properties: { layer: "pit-lane" } });
+    }
+    if (project.pitLane.limiterStartM !== null) {
+      features.push({
+        type: "Feature",
+        properties: {
+          layer: "pit-limiter",
+          speedLimitKph: project.pitLane.speedLimitKph,
+          limiterStartM: project.pitLane.limiterStartM,
+        },
+        geometry: {
+          type: "LineString",
+          coordinates: project.pitLane.points.map((point) => [point.lon, point.lat]),
+        },
+      });
+    }
+  }
+
+  if (analysis.line.length >= 2) {
+    features.push({
+      type: "Feature",
+      properties: {
+        layer: "racing-line",
+        cost: analysis.lineCost,
+        mode: analysis.lineMode,
+      },
+      geometry: {
+        type: "LineString",
+        coordinates: analysis.line.map((point) => [point.lon, point.lat]),
+      },
+    });
+  }
+
+  return JSON.stringify({ type: "FeatureCollection", features }, null, 2);
+}

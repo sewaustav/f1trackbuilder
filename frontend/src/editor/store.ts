@@ -1,0 +1,552 @@
+import { create } from "zustand";
+import {
+  createPoint,
+  DEFAULT_CAR,
+  DEFAULT_LINE_SETTINGS,
+  DEFAULT_PIT_LANE,
+  type CarParams,
+  type KerbSection,
+  type PitLane,
+  type PointType,
+  type RacingLineSettings,
+  type RunOffSection,
+  type TerrainSample,
+  type TerrainStatus,
+  type Tool,
+  type TrackPoint,
+  type TrackStructure,
+} from "../model/types";
+import { closestInsert } from "../geometry/spline";
+
+interface Snapshot {
+  points: TrackPoint[];
+  closed: boolean;
+  startS: number | null;
+  finishS: number | null;
+  kerbs: KerbSection[];
+  runoffs: RunOffSection[];
+  structures: TrackStructure[];
+  pitLane: PitLane;
+}
+
+interface ProjectStore {
+  points: TrackPoint[];
+  closed: boolean;
+  startS: number | null;
+  finishS: number | null;
+  kerbs: KerbSection[];
+  runoffs: RunOffSection[];
+  structures: TrackStructure[];
+  pitLane: PitLane;
+  lineSettings: RacingLineSettings;
+  selectedKerbId: string | null;
+  selectedRunoffId: string | null;
+  selectedStructureId: string | null;
+  name: string;
+  tool: Tool;
+  selectedPointId: string | null;
+  car: CarParams;
+  history: Snapshot[];
+  future: Snapshot[];
+  terrainSamples: TerrainSample[];
+  terrainStatus: TerrainStatus;
+  terrainError: string | null;
+  terrainSignature: string | null;
+  terrainNonce: number;
+
+  setTool: (tool: Tool) => void;
+  updateCar: (patch: Partial<CarParams>) => void;
+  setName: (name: string) => void;
+  requestTerrain: () => void;
+  setTerrain: (
+    patch: Partial<
+      Pick<
+        ProjectStore,
+        "terrainSamples" | "terrainStatus" | "terrainError" | "terrainSignature"
+      >
+    >,
+  ) => void;
+  addPoint: (lat: number, lon: number) => void;
+  closeTrack: () => boolean;
+  reopenTrack: () => void;
+  setStartS: (startS: number | null) => void;
+  setFinishS: (finishS: number | null) => void;
+  addKerb: (kerb: Omit<KerbSection, "id">) => string;
+  updateKerb: (id: string, patch: Partial<Omit<KerbSection, "id">>) => void;
+  deleteKerb: (id: string) => void;
+  selectKerb: (id: string | null) => void;
+  addRunoff: (runoff: Omit<RunOffSection, "id">) => string;
+  updateRunoff: (id: string, patch: Partial<Omit<RunOffSection, "id">>) => void;
+  deleteRunoff: (id: string) => void;
+  selectRunoff: (id: string | null) => void;
+  addStructure: (structure: Omit<TrackStructure, "id">) => string;
+  updateStructure: (id: string, patch: Partial<Omit<TrackStructure, "id">>) => void;
+  deleteStructure: (id: string) => void;
+  selectStructure: (id: string | null) => void;
+  addPitPoint: (lat: number, lon: number) => void;
+  removeLastPitPoint: () => void;
+  clearPitLane: () => void;
+  updatePitLane: (patch: Partial<Omit<PitLane, "points">>) => void;
+  setPitLimiterStart: (distanceM: number | null) => void;
+  updateLineSettings: (patch: Partial<RacingLineSettings>) => void;
+  recalculateLine: () => void;
+  insertPoint: (lat: number, lon: number) => boolean;
+  movePoint: (id: string, lat: number, lon: number) => void;
+  updatePoint: (id: string, patch: Partial<TrackPoint>) => void;
+  patchPoint: (id: string, patch: Partial<TrackPoint>) => void;
+  deletePoint: (id: string) => void;
+  selectPoint: (id: string | null) => void;
+  pushHistory: () => void;
+  undo: () => void;
+  redo: () => void;
+  reset: () => void;
+}
+
+const HISTORY_LIMIT = 100;
+
+function clonePitLane(pitLane: PitLane): PitLane {
+  return {
+    ...pitLane,
+    points: pitLane.points.map((p) => ({ ...p })),
+  };
+}
+
+function snapshot(
+  state: Pick<
+    ProjectStore,
+    | "points"
+    | "closed"
+    | "startS"
+    | "finishS"
+    | "kerbs"
+    | "runoffs"
+    | "structures"
+    | "pitLane"
+  >,
+): Snapshot {
+  return {
+    closed: state.closed,
+    startS: state.startS,
+    finishS: state.finishS,
+    points: state.points.map((p) => ({ ...p })),
+    kerbs: state.kerbs.map((k) => ({ ...k })),
+    runoffs: state.runoffs.map((r) => ({ ...r })),
+    structures: state.structures.map((s) => ({ ...s })),
+    pitLane: clonePitLane(state.pitLane),
+  };
+}
+
+function withHistory(state: ProjectStore, next: Partial<ProjectStore>): Partial<ProjectStore> {
+  return {
+    ...next,
+    history: [...state.history, snapshot(state)].slice(-HISTORY_LIMIT),
+    future: [],
+  };
+}
+
+export const useProjectStore = create<ProjectStore>((set, get) => ({
+  points: [],
+  closed: false,
+  startS: null,
+  finishS: null,
+  kerbs: [],
+  runoffs: [],
+  structures: [],
+  pitLane: clonePitLane(DEFAULT_PIT_LANE),
+  lineSettings: { ...DEFAULT_LINE_SETTINGS },
+  selectedKerbId: null,
+  selectedRunoffId: null,
+  selectedStructureId: null,
+  name: "Новая трасса",
+  tool: "draw",
+  selectedPointId: null,
+  car: { ...DEFAULT_CAR },
+  history: [],
+  future: [],
+  terrainSamples: [],
+  terrainStatus: "idle",
+  terrainError: null,
+  terrainSignature: null,
+  terrainNonce: 0,
+
+  setTool: (tool) => set({ tool }),
+  setName: (name) => set({ name }),
+  updateCar: (patch) => set((state) => ({ car: { ...state.car, ...patch } })),
+  requestTerrain: () =>
+    set((state) => ({
+      terrainNonce: state.terrainNonce + 1,
+      terrainSignature: null,
+    })),
+  setTerrain: (patch) => set(patch),
+
+  addPoint: (lat, lon) => {
+    const state = get();
+    if (state.closed) return;
+    const point = createPoint(lat, lon);
+    set({
+      ...withHistory(state, {
+        points: [...state.points, point],
+        selectedPointId: point.id,
+      }),
+      tool: "draw",
+    });
+  },
+
+  closeTrack: () => {
+    const state = get();
+    if (state.closed || state.points.length < 3) return false;
+    set({
+      ...withHistory(state, {
+        closed: true,
+        startS: state.startS ?? 0,
+        finishS: state.finishS ?? state.startS ?? 0,
+      }),
+      tool: "select",
+      selectedPointId: null,
+    });
+    return true;
+  },
+
+  reopenTrack: () => {
+    const state = get();
+    if (!state.closed) return;
+    set(withHistory(state, { closed: false }));
+  },
+
+  setStartS: (startS) => {
+    const state = get();
+    if (!state.closed) return;
+    set(
+      withHistory(state, {
+        startS: startS === null ? null : Math.max(0, startS),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  setFinishS: (finishS) => {
+    const state = get();
+    if (!state.closed) return;
+    set(
+      withHistory(state, {
+        finishS: finishS === null ? null : Math.max(0, finishS),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  addKerb: (kerb) => {
+    const state = get();
+    const section: KerbSection = { ...kerb, id: crypto.randomUUID() };
+    set(
+      withHistory(state, {
+        kerbs: [...state.kerbs, section],
+        selectedKerbId: section.id,
+      }) as Partial<ProjectStore>,
+    );
+    return section.id;
+  },
+
+  updateKerb: (id, patch) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        kerbs: state.kerbs.map((k) => (k.id === id ? { ...k, ...patch } : k)),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  deleteKerb: (id) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        kerbs: state.kerbs.filter((k) => k.id !== id),
+        selectedKerbId: state.selectedKerbId === id ? null : state.selectedKerbId,
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  selectKerb: (selectedKerbId) => set({ selectedKerbId }),
+
+  addRunoff: (runoff) => {
+    const state = get();
+    const section: RunOffSection = { ...runoff, id: crypto.randomUUID() };
+    set(
+      withHistory(state, {
+        runoffs: [...state.runoffs, section],
+        selectedRunoffId: section.id,
+      }) as Partial<ProjectStore>,
+    );
+    return section.id;
+  },
+
+  updateRunoff: (id, patch) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        runoffs: state.runoffs.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  deleteRunoff: (id) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        runoffs: state.runoffs.filter((r) => r.id !== id),
+        selectedRunoffId:
+          state.selectedRunoffId === id ? null : state.selectedRunoffId,
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  selectRunoff: (selectedRunoffId) => set({ selectedRunoffId }),
+
+  addStructure: (structure) => {
+    const state = get();
+    const section: TrackStructure = { ...structure, id: crypto.randomUUID() };
+    set(
+      withHistory(state, {
+        structures: [...state.structures, section],
+        selectedStructureId: section.id,
+      }) as Partial<ProjectStore>,
+    );
+    return section.id;
+  },
+
+  updateStructure: (id, patch) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        structures: state.structures.map((s) =>
+          s.id === id ? { ...s, ...patch } : s,
+        ),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  deleteStructure: (id) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        structures: state.structures.filter((s) => s.id !== id),
+        selectedStructureId:
+          state.selectedStructureId === id ? null : state.selectedStructureId,
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  selectStructure: (selectedStructureId) => set({ selectedStructureId }),
+
+  addPitPoint: (lat, lon) => {
+    const state = get();
+    const point = { id: crypto.randomUUID(), lat, lon };
+    set(
+      withHistory(state, {
+        pitLane: {
+          ...state.pitLane,
+          points: [...state.pitLane.points, point],
+        },
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  removeLastPitPoint: () => {
+    const state = get();
+    if (state.pitLane.points.length === 0) return;
+    set(
+      withHistory(state, {
+        pitLane: {
+          ...state.pitLane,
+          points: state.pitLane.points.slice(0, -1),
+        },
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  clearPitLane: () => {
+    const state = get();
+    if (state.pitLane.points.length === 0 && state.pitLane.limiterStartM === null) {
+      return;
+    }
+    set(
+      withHistory(state, {
+        pitLane: {
+          points: [],
+          speedLimitKph: state.pitLane.speedLimitKph,
+          limiterStartM: null,
+        },
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  updatePitLane: (patch) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        pitLane: { ...state.pitLane, ...patch },
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  setPitLimiterStart: (distanceM) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        pitLane: {
+          ...state.pitLane,
+          limiterStartM:
+            distanceM === null ? null : Math.max(0, distanceM),
+        },
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  updateLineSettings: (patch) =>
+    set((state) => ({ lineSettings: { ...state.lineSettings, ...patch } })),
+  recalculateLine: () =>
+    set((state) => ({
+      lineSettings: {
+        ...state.lineSettings,
+        seed: (state.lineSettings.seed + 1) % 1_000_003,
+      },
+    })),
+
+  insertPoint: (lat, lon) => {
+    const state = get();
+    if (state.points.length < 2) return false;
+    const candidate = closestInsert(state.points, state.closed, { lat, lon });
+    if (!candidate) return false;
+    const point = createPoint(candidate.lat, candidate.lon);
+    const points = [...state.points];
+    points.splice(candidate.insertIndex, 0, point);
+    set({
+      ...withHistory(state, { points, selectedPointId: point.id }),
+      tool: "select",
+    });
+    return true;
+  },
+
+  movePoint: (id, lat, lon) => {
+    set((state) => ({
+      points: state.points.map((p) => (p.id === id ? { ...p, lat, lon } : p)),
+    }));
+  },
+
+  updatePoint: (id, patch) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        points: state.points.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  patchPoint: (id, patch) => {
+    set((state) => ({
+      points: state.points.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+    }));
+  },
+
+  deletePoint: (id) => {
+    const state = get();
+    if (state.points.length <= 3 && state.closed) return;
+    if (state.points.length <= 2 && !state.closed) return;
+    set({
+      ...withHistory(state, {
+        points: state.points.filter((p) => p.id !== id),
+        selectedPointId: state.selectedPointId === id ? null : state.selectedPointId,
+      }),
+      closed: state.closed && state.points.length - 1 >= 3 ? state.closed : false,
+    });
+  },
+
+  selectPoint: (id) => set({ selectedPointId: id }),
+
+  pushHistory: () => {
+    const state = get();
+    set({
+      history: [...state.history, snapshot(state)].slice(-HISTORY_LIMIT),
+      future: [],
+    });
+  },
+
+  undo: () => {
+    const state = get();
+    const prev = state.history[state.history.length - 1];
+    if (!prev) return;
+    set({
+      points: prev.points,
+      closed: prev.closed,
+      startS: prev.startS,
+      finishS: prev.finishS,
+      kerbs: prev.kerbs,
+      runoffs: prev.runoffs,
+      structures: prev.structures,
+      pitLane: clonePitLane(prev.pitLane),
+      selectedKerbId: null,
+      selectedRunoffId: null,
+      selectedStructureId: null,
+      history: state.history.slice(0, -1),
+      future: [snapshot(state), ...state.future].slice(0, HISTORY_LIMIT),
+      selectedPointId: null,
+    });
+  },
+
+  redo: () => {
+    const state = get();
+    const next = state.future[0];
+    if (!next) return;
+    set({
+      points: next.points,
+      closed: next.closed,
+      startS: next.startS,
+      finishS: next.finishS,
+      kerbs: next.kerbs,
+      runoffs: next.runoffs,
+      structures: next.structures,
+      pitLane: clonePitLane(next.pitLane),
+      selectedKerbId: null,
+      selectedRunoffId: null,
+      selectedStructureId: null,
+      history: [...state.history, snapshot(state)].slice(-HISTORY_LIMIT),
+      future: state.future.slice(1),
+      selectedPointId: null,
+    });
+  },
+
+  reset: () =>
+    set({
+      points: [],
+      closed: false,
+      startS: null,
+      finishS: null,
+      kerbs: [],
+      runoffs: [],
+      structures: [],
+      pitLane: clonePitLane(DEFAULT_PIT_LANE),
+      lineSettings: { ...DEFAULT_LINE_SETTINGS },
+      selectedKerbId: null,
+      selectedRunoffId: null,
+      selectedStructureId: null,
+      selectedPointId: null,
+      history: [],
+      future: [],
+      tool: "draw",
+      car: { ...DEFAULT_CAR },
+      terrainSamples: [],
+      terrainStatus: "idle",
+      terrainError: null,
+      terrainSignature: null,
+      terrainNonce: 0,
+    }),
+}));
+
+export const selectSelectedPoint = (state: ProjectStore): TrackPoint | null =>
+  state.points.find((p) => p.id === state.selectedPointId) ?? null;
+
+export const POINT_TYPES: { value: PointType; label: string }[] = [
+  { value: "smooth", label: "Плавная" },
+  { value: "corner", label: "Поворот" },
+  { value: "kink", label: "Излом" },
+];
+
+export const CAR_DEFAULTS = DEFAULT_CAR;

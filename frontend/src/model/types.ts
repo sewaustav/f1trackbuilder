@@ -1,0 +1,377 @@
+export type Tool =
+  | "draw"
+  | "select"
+  | "insert"
+  | "close"
+  | "start"
+  | "finish"
+  | "kerb"
+  | "runoff"
+  | "structure"
+  | "pit"
+  | "pitLimit";
+
+export type PointType = "smooth" | "corner" | "kink";
+export type ElevationMode = "terrain" | "manual" | "relative";
+
+/**
+ * Kerb catalogue. FIA-style naming is intentionally broad: from flat painted
+ * strips to negative, high and sawtooth kerbs used on modern circuits.
+ */
+export type KerbType =
+  | "painted"
+  | "standard"
+  | "flat"
+  | "raised"
+  | "sausage"
+  | "high"
+  | "negative"
+  | "sawtooth";
+
+export type KerbSide = "left" | "right" | "both";
+
+export interface KerbSection {
+  id: string;
+  type: KerbType;
+  side: KerbSide;
+  /** start distance along the centerline, meters */
+  startS: number;
+  /** end distance along the centerline, meters */
+  endS: number;
+}
+
+export type KerbPattern = "painted" | "raised" | "warning" | "none";
+
+export interface KerbSpec {
+  label: string;
+  widthM: number;
+  /**
+   * Extra width the racing line may use on that side. Negative values push the
+   * line away from the kerb (e.g. sausage / high kerbs).
+   */
+  allowanceM: number;
+  color: string;
+  stripe: KerbPattern;
+  description: string;
+}
+
+export const KERB_TYPES: { value: KerbType; label: string }[] = [
+  { value: "painted", label: "Нарисованный" },
+  { value: "standard", label: "Стандартный" },
+  { value: "flat", label: "Плоский бетонный" },
+  { value: "raised", label: "Приподнятый" },
+  { value: "sausage", label: "Сосиска" },
+  { value: "high", label: "Высокий" },
+  { value: "negative", label: "Отрицательный" },
+  { value: "sawtooth", label: "Зубчатый" },
+];
+
+export const KERB_SPECS: Record<KerbType, KerbSpec> = {
+  painted: {
+    label: "Нарисованный",
+    widthM: 1.0,
+    allowanceM: 0.45,
+    color: "#e10600",
+    stripe: "painted",
+    description: "Плоская красная/белая разметка, линию можно использовать полностью.",
+  },
+  standard: {
+    label: "Стандартный",
+    widthM: 1.4,
+    allowanceM: 0.85,
+    color: "#e5e7eb",
+    stripe: "raised",
+    description: "Классический приподнятый красно-белый поребрик.",
+  },
+  flat: {
+    label: "Плоский бетонный",
+    widthM: 1.2,
+    allowanceM: 0.6,
+    color: "#9ca3af",
+    stripe: "none",
+    description: "Плоская бетонная полоса без выраженного профиля.",
+  },
+  raised: {
+    label: "Приподнятый",
+    widthM: 1.5,
+    allowanceM: 0.7,
+    color: "#f8fafc",
+    stripe: "raised",
+    description: "Широкий приподнятый поребрик с мягким профилем.",
+  },
+  sausage: {
+    label: "Сосиска",
+    widthM: 1.1,
+    allowanceM: -1.1,
+    color: "#facc15",
+    stripe: "warning",
+    description: "Жёлтая «сосиска»: отталкивает траекторию от кромки.",
+  },
+  high: {
+    label: "Высокий",
+    widthM: 1.2,
+    allowanceM: -0.45,
+    color: "#fb923c",
+    stripe: "warning",
+    description: "Высокий поребрик, неудобный для атаки кромки.",
+  },
+  negative: {
+    label: "Отрицательный",
+    widthM: 1.0,
+    allowanceM: 0.1,
+    color: "#38bdf8",
+    stripe: "none",
+    description: "Утопленный поребрик, почти не расширяет линию.",
+  },
+  sawtooth: {
+    label: "Зубчатый",
+    widthM: 1.6,
+    allowanceM: -0.8,
+    color: "#fde047",
+    stripe: "warning",
+    description: "Зубчатый профиль для жёсткого ограничения траектории.",
+  },
+};
+
+export const KERB_SIDES: { value: KerbSide; label: string }[] = [
+  { value: "left", label: "Слева" },
+  { value: "right", label: "Справа" },
+  { value: "both", label: "С двух сторон" },
+];
+
+export type RunOffType = "asphalt" | "gravel" | "grass" | "barrier";
+
+export interface RunOffSection {
+  id: string;
+  type: RunOffType;
+  side: KerbSide;
+  startS: number;
+  endS: number;
+  widthM: number;
+}
+
+export interface RunOffSpec {
+  label: string;
+  widthM: number;
+  color: string;
+  /** Usable width added to the racing line envelope on that side. */
+  allowanceM: number;
+  /** Relative grip for future off-track / escape analysis. */
+  grip: number;
+  description: string;
+}
+
+export const RUNOFF_TYPES: { value: RunOffType; label: string }[] = [
+  { value: "asphalt", label: "Асфальт" },
+  { value: "gravel", label: "Гравий" },
+  { value: "grass", label: "Трава" },
+  { value: "barrier", label: "Барьер / стена" },
+];
+
+export const RUNOFF_SPECS: Record<RunOffType, RunOffSpec> = {
+  asphalt: {
+    label: "Асфальт",
+    widthM: 8,
+    color: "#4b5563",
+    allowanceM: 1.5,
+    grip: 1,
+    description: "Асфальтовая зона вылета, немного расширяет идеальную траекторию.",
+  },
+  gravel: {
+    label: "Гравий",
+    widthM: 10,
+    color: "#c2a878",
+    allowanceM: 0,
+    grip: 0.55,
+    description: "Гравийная ловушка: траектория не использует её штатно.",
+  },
+  grass: {
+    label: "Трава",
+    widthM: 8,
+    color: "#3f6212",
+    allowanceM: 0,
+    grip: 0.4,
+    description: "Травяная зона с низким сцеплением.",
+  },
+  barrier: {
+    label: "Барьер / стена",
+    widthM: 2,
+    color: "#dc2626",
+    allowanceM: -0.4,
+    grip: 0.2,
+    description: "Отбойник или стена: сужает доступную траекторию.",
+  },
+};
+
+export type TrackStructureKind = "bridge" | "tunnel";
+
+export interface TrackStructure {
+  id: string;
+  kind: TrackStructureKind;
+  /** start distance along the centerline, meters */
+  startS: number;
+  /** end distance along the centerline, meters */
+  endS: number;
+  /** vertical clearance above terrain for bridges or depth below for tunnels */
+  clearanceM: number;
+}
+
+export const STRUCTURE_KINDS: { value: TrackStructureKind; label: string }[] = [
+  { value: "bridge", label: "Мост" },
+  { value: "tunnel", label: "Тоннель" },
+];
+
+/** Sensible default vertical clearance per structure kind, meters. */
+export const DEFAULT_STRUCTURE_CLEARANCE: Record<TrackStructureKind, number> = {
+  bridge: 12,
+  tunnel: 7,
+};
+
+export interface PitLanePoint {
+  id: string;
+  lat: number;
+  lon: number;
+}
+
+export interface PitLane {
+  /** Freehand pit lane polyline. */
+  points: PitLanePoint[];
+  /** Speed limit inside the pit lane, km/h. */
+  speedLimitKph: number;
+  /** Distance from the first pit point where the limiter starts, meters. */
+  limiterStartM: number | null;
+}
+
+export const DEFAULT_PIT_LANE: PitLane = {
+  points: [],
+  speedLimitKph: 60,
+  limiterStartM: null,
+};
+
+export type RacingLineMode = "curvature" | "shortest" | "late-apex";
+
+export interface RacingLineSettings {
+  mode: RacingLineMode;
+  iterations: number;
+  /** Deterministic seed; the recalculate button advances it. */
+  seed: number;
+}
+
+export const RACING_LINE_MODES: { value: RacingLineMode; label: string; hint: string }[] = [
+  {
+    value: "curvature",
+    label: "Минимум кривизны",
+    hint: "Классическая траектория с плавным входом и выходом.",
+  },
+  {
+    value: "shortest",
+    label: "Короткий путь",
+    hint: "Сильнее срезает внутрь, минимизируя длину линии.",
+  },
+  {
+    value: "late-apex",
+    label: "Поздняя вершина",
+    hint: "Смещает apex ближе к выходу из поворота.",
+  },
+];
+
+export const DEFAULT_LINE_SETTINGS: RacingLineSettings = {
+  mode: "curvature",
+  iterations: 64,
+  seed: 0,
+};
+
+export interface TrackPoint {
+  id: string;
+  lat: number;
+  lon: number;
+  type: PointType;
+  eleMode: ElevationMode;
+  eleManual: number | null;
+  bankingDeg: number;
+  widthM: number;
+  locked: boolean;
+}
+
+export interface CarParams {
+  /** low-speed tyre grip coefficient */
+  mu: number;
+  /** traction-limited longitudinal acceleration, m/s² */
+  accel: number;
+  /** mechanical (low-speed) braking deceleration, m/s² */
+  brake: number;
+  /** hard top-speed limit, km/h */
+  vmaxKph: number;
+  /** car mass including driver, kg */
+  massKg: number;
+  /** combustion engine power, kW */
+  powerKw: number;
+  /** aerodynamic downforce coefficient Cl·A, m² */
+  downforce: number;
+  /** aerodynamic drag coefficient Cd·A, m² */
+  drag: number;
+}
+
+export interface TrackProject {
+  id: string;
+  name: string;
+  closed: boolean;
+  points: TrackPoint[];
+  car: CarParams;
+  /** start line position in meters from points[0], closed circuits only */
+  startS?: number | null;
+  /** finish line position in meters from points[0], closed circuits only */
+  finishS?: number | null;
+  /** kerb sections along the centerline */
+  kerbs?: KerbSection[];
+  /** run-off zones outside the track edge */
+  runoffs?: RunOffSection[];
+  /** bridges / tunnels that allow the track to cross itself */
+  structures?: TrackStructure[];
+  /** freehand pit lane and speed limiter */
+  pitLane?: PitLane;
+  /** racing line solver settings */
+  lineSettings?: RacingLineSettings;
+  units: "metric";
+  view?: { center: [number, number]; zoom: number };
+}
+
+export interface LatLon {
+  lat: number;
+  lon: number;
+}
+
+export type TerrainStatus = "idle" | "loading" | "ready" | "error";
+
+/** Terrain elevation sampled along the centerline (distance `s` from start). */
+export interface TerrainSample {
+  s: number;
+  lat: number;
+  lon: number;
+  ele: number;
+}
+
+export const DEFAULT_CAR: CarParams = {
+  mu: 1.6,
+  accel: 15,
+  brake: 16,
+  vmaxKph: 340,
+  massKg: 798,
+  powerKw: 750,
+  downforce: 6.5,
+  drag: 1.55,
+};
+
+export function createPoint(lat: number, lon: number): TrackPoint {
+  return {
+    id: crypto.randomUUID(),
+    lat,
+    lon,
+    type: "smooth",
+    eleMode: "terrain",
+    eleManual: null,
+    bankingDeg: 0,
+    widthM: 12,
+    locked: false,
+  };
+}

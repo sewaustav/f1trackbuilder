@@ -1,0 +1,175 @@
+import { useEffect, useState } from "react";
+
+import { API_BASE, getHealth } from "../api/client";
+import { useProjectStore } from "../editor/store";
+import { useUiStore, type BaseLayer } from "../app/uiStore";
+import { analyzeTrack } from "../analysis/analyze";
+import { EXPORT_FORMATS, exportTrack, type ExportFormat } from "../export";
+import type { TrackProject } from "../model/types";
+
+type Health = "checking" | "ok" | "down";
+
+export function Header() {
+  const name = useProjectStore((s) => s.name);
+  const setName = useProjectStore((s) => s.setName);
+  const reset = useProjectStore((s) => s.reset);
+  const baseLayer = useUiStore((s) => s.baseLayer);
+  const setBaseLayer = useUiStore((s) => s.setBaseLayer);
+  const rightPanelOpen = useUiStore((s) => s.rightPanelOpen);
+  const bottomPanelOpen = useUiStore((s) => s.bottomPanelOpen);
+  const toggleRightPanel = useUiStore((s) => s.toggleRightPanel);
+  const toggleBottomPanel = useUiStore((s) => s.toggleBottomPanel);
+  const showNotice = useUiStore((s) => s.showNotice);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>("geojson");
+  const [health, setHealth] = useState<Health>("checking");
+
+  const handleExport = () => {
+    const state = useProjectStore.getState();
+    if (state.points.length < 2) {
+      showNotice("Поставь минимум две точки, чтобы экспортировать трассу");
+      return;
+    }
+    const info = EXPORT_FORMATS.find((item) => item.id === exportFormat);
+    try {
+      const analysis = analyzeTrack(state.points, state.closed, state.car, {
+        terrain: state.terrainSamples,
+        startS: state.startS,
+        finishS: state.finishS,
+        kerbs: state.kerbs,
+        runoffs: state.runoffs,
+        structures: state.structures,
+        lineSettings: state.lineSettings,
+      });
+      const project: TrackProject = {
+        id: "local",
+        name: state.name,
+        closed: state.closed,
+        points: state.points,
+        car: state.car,
+        startS: state.startS,
+        finishS: state.finishS,
+        kerbs: state.kerbs,
+        runoffs: state.runoffs,
+        structures: state.structures,
+        pitLane: state.pitLane,
+        lineSettings: state.lineSettings,
+        units: "metric",
+      };
+      const text = exportTrack(exportFormat, { project, analysis });
+      const blob = new Blob([text], { type: info?.mime ?? "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${state.name || "track"}${info?.extension ?? ".txt"}`;
+      link.click();
+      URL.revokeObjectURL(url);
+      showNotice(`Экспортировано: ${info?.label ?? exportFormat}`);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "Не удалось экспортировать");
+    }
+  };
+
+  useEffect(() => {
+    let alive = true;
+    const check = async () => {
+      try {
+        const data = await getHealth();
+        if (alive) setHealth(data.database === "up" ? "ok" : "down");
+      } catch {
+        if (alive) setHealth("down");
+      }
+    };
+    void check();
+    const timer = window.setInterval(check, 20000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  return (
+    <header className="app-header">
+      <div className="brand">
+        <span className="brand-mark">F1</span>
+        <span className="brand-name">Track Builder</span>
+      </div>
+
+      <input
+        className="project-name"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        aria-label="Название трассы"
+      />
+
+      <div className="header-spacer" />
+
+      <div className="segmented" title="Базовая карта">
+        {(["street", "satellite"] as BaseLayer[]).map((layer) => (
+          <button
+            key={layer}
+            type="button"
+            className={baseLayer === layer ? "active" : ""}
+            onClick={() => setBaseLayer(layer)}
+          >
+            {layer === "street" ? "Карта" : "Спутник"}
+          </button>
+        ))}
+      </div>
+
+      <div className="segmented panel-toggles" title="Панели интерфейса">
+        <button
+          type="button"
+          className={rightPanelOpen ? "active" : ""}
+          onClick={toggleRightPanel}
+          title="Панель свойств (B)"
+        >
+          Свойства
+        </button>
+        <button
+          type="button"
+          className={bottomPanelOpen ? "active" : ""}
+          onClick={toggleBottomPanel}
+          title="Нижняя панель профилей (P)"
+        >
+          Профили
+        </button>
+      </div>
+
+      <span
+        className={`health health-${health}`}
+        title={`API: ${API_BASE}${health === "down" ? " (недоступен)" : ""}`}
+      >
+        <span className="health-dot" />
+        {health === "ok" ? "API" : health === "checking" ? "…" : "offline"}
+      </span>
+
+      <div className="export-controls" title="Экспорт трассы">
+        <select
+          value={exportFormat}
+          onChange={(e) => setExportFormat(e.target.value as ExportFormat)}
+          aria-label="Формат экспорта"
+        >
+          {EXPORT_FORMATS.map((format) => (
+            <option key={format.id} value={format.id}>
+              {format.label}
+              {format.ready ? "" : " (скоро)"}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="ghost-button" onClick={handleExport}>
+          Экспорт
+        </button>
+      </div>
+
+      <button
+        type="button"
+        className="ghost-button"
+        onClick={() => {
+          if (window.confirm("Очистить трассу? Действие можно отменить через Ctrl+Z.")) reset();
+        }}
+      >
+        Новая
+      </button>
+    </header>
+  );
+}
