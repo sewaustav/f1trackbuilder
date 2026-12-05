@@ -97,7 +97,7 @@ CREATE TABLE elevation_cache (
 
 - `cmd/api/main.go` — точка входа, запуск HTTP-сервера, graceful shutdown.
 - `internal/config` — env → struct, проверка обязательных переменных.
-- `internal/handler` — Gin-хендлеры, DTO, коды ответов.
+- `internal/handler` — Gin-хендлеры, DTO, коды ответов. HTTP-слой зависит от интерфейсов `ProjectStore` и `ElevationProvider`, поэтому тестируется без живой БД.
 - `internal/service` — правила домена, валидация проекта перед записью.
 - `internal/store` — pgx-пул, SQL, миграции.
 - `internal/elevation` — HTTP-клиент DEM, декодер Terrarium, кэш в БД.
@@ -105,11 +105,21 @@ CREATE TABLE elevation_cache (
 ## 7. Инфраструктура
 
 - `podman compose` поднимает: `postgres` (всегда), `backend` и `frontend` (профиль `app`).
+- Dev-фронт работает через Vite с volume-монтированием; production-образ собирается multi-stage (`vite build` → nginx).
+- `compose.release.yaml` использует готовые multi-arch образы из GHCR и не требует сборки исходников.
 - Образ бэка собирается multi-stage из `infra/Containerfile`; финальный образ на Alpine, без CGO.
-- Порты по умолчанию: API `8080`, Vite `5173`, Postgres `5432` — переопределяются через `.env`.
-- Volumes: `pgdata` (БД), `frontend_node_modules` (зависимости фронта).
+- Порты по умолчанию: API `8080`, Vite/nginx `5173`, Postgres `5432` — переопределяются через `.env`.
+- Volumes: `pgdata` (БД), `frontend_node_modules` (зависимости dev-фронта).
 
-## 8. Решения/допущения
+## 8. CI/CD и поставка
+
+- `.github/workflows/ci.yml`: `gofmt`, `go vet`, Go-тесты, typecheck, Vitest, production build, Docker-сборки, проверка `compose.release.yaml`.
+- Go-тесты store запускаются с сервисным PostgreSQL через `TEST_DATABASE_URL`; handler-тесты используют fake `ProjectStore`.
+- `.github/workflows/release.yml` на тег `v*` публикует multi-arch образы в GHCR и формирует GitHub Release.
+- В релиз входят: compose-архив, собранный frontend `dist`, бинарники бэкенда для `linux/amd64` и `linux/arm64`.
+- `docs/RELEASE.md` описывает запуск, версионирование и ограничения `VITE_API_BASE_URL`.
+
+## 9. Решения/допущения
 
 1. Terrarium DEM как источник высот по умолчанию; провайдер меняется через env.
 2. Esri World Imagery как спутник по умолчанию (нужна атрибуция); заменяется через env.

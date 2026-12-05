@@ -25,8 +25,10 @@ cp .env.example .env
 | `POSTGRES_PASSWORD` | `change-me` | Пароль БД (обязательно поменять вне локалки) |
 | `DATABASE_URL` | собирается из значений выше | Полный DSN для бэка |
 | `CORS_ORIGINS` | `http://localhost:5173` | Разрешённые origin'ы, через запятую |
-| `VITE_API_BASE_URL` | `http://localhost:8080` | Базовый URL API для фронта |
+| `VITE_API_BASE_URL` | `http://localhost:8080` | Базовый URL API для фронта (вшивается в production-сборку) |
 | `VITE_SATELLITE_TILES_URL` | Esri World Imagery | Тайлы спутника |
+| `F1TB_VERSION` | `latest` | Тег GHCR-образов для `compose.release.yaml` |
+| `TEST_DATABASE_URL` | пусто | DSN для интеграционного Go-теста store (в CI задаётся автоматически) |
 | `ELEVATION_PROVIDER` | `terrarium` | Источник высот: `terrarium` (по умолчанию) |
 | `ELEVATION_TILE_URL` | AWS Terrarium URL | Шаблон тайлов высот `{z}/{x}/{y}` |
 | `ELEVATION_CACHE_TTL_HOURS` | `720` | TTL кэша высот в БД |
@@ -42,11 +44,21 @@ cp .env.example .env
 make infra-up
 ```
 
-Всё приложение в контейнерах (после появления кода в `backend/` и `frontend/`):
+Всё приложение в контейнерах (dev-режим, исходники монтируются в контейнер):
 
 ```bash
 make app-up
 ```
+
+Production-подобный запуск готовых GHCR-образов:
+
+```bash
+cp .env.example .env
+docker compose -f compose.release.yaml pull
+docker compose -f compose.release.yaml up -d
+```
+
+Или `make release-up`. Подробности — [RELEASE.md](RELEASE.md).
 
 Остановка:
 
@@ -66,7 +78,7 @@ make ps
 
 1. Подними только БД: `make infra-up`.
 2. В `.env` поставь `POSTGRES_HOST=localhost`.
-3. Бэк (когда появится):
+3. Бэк:
 
 ```bash
 cd backend
@@ -74,12 +86,21 @@ export $(grep -v '^#' ../.env | xargs)  # или используй direnv
 go run ./cmd/api
 ```
 
-4. Фронт (когда появится):
+4. Фронт:
 
 ```bash
 cd frontend
 npm install
 npm run dev
+```
+
+5. Проверки:
+
+```bash
+make check
+# или по отдельности:
+cd backend && go test ./...
+cd frontend && npm test
 ```
 
 ## Примечания
@@ -88,4 +109,5 @@ npm run dev
 - Vite читает env из корня репозитория (`envDir: ".."`), поэтому один `.env` работает и для compose, и для `npm run dev`.
 - Для продакшена `POSTGRES_PASSWORD` и любые ключи провайдеров берутся из секрет-стора, не из файла.
 - При смене портов синхронизируй `CORS_ORIGINS` и `VITE_API_BASE_URL`.
+- `VITE_API_BASE_URL` в production-образе вшивается на этапе сборки. Для удалённого сервера пересобери frontend-образ с нужным build-arg или задай repository variable `VITE_API_BASE_URL` в GitHub Actions.
 - `ELEVATION_TILE_URL` по умолчанию указывает на публичный Terrarium; для production лучше зеркалировать тайлы/использовать свой провайдер.

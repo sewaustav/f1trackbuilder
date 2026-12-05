@@ -1,0 +1,82 @@
+# Production-like deployment using prebuilt images from GitHub Container Registry.
+#
+#   docker compose -f compose.release.yaml pull
+#   docker compose -f compose.release.yaml up -d
+#
+# Copy .env.example to .env first if you want to change ports/passwords.
+name: f1trackbuilder-release
+
+services:
+  postgres:
+    image: docker.io/library/postgres:16-alpine
+    container_name: f1tb-release-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-f1trackbuilder}
+      POSTGRES_USER: ${POSTGRES_USER:-f1tb}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-f1tb} -d ${POSTGRES_DB:-f1trackbuilder}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - f1tb
+
+  backend:
+    image: ghcr.io/sewaustav/f1trackbuilder-backend:${F1TB_VERSION:-latest}
+    container_name: f1tb-release-backend
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: info
+      BACKEND_PORT: 8080
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-f1trackbuilder}
+      POSTGRES_USER: ${POSTGRES_USER:-f1tb}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      ELEVATION_PROVIDER: ${ELEVATION_PROVIDER:-terrarium}
+      ELEVATION_TILE_URL: ${ELEVATION_TILE_URL:-https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png}
+      ELEVATION_CACHE_TTL_HOURS: ${ELEVATION_CACHE_TTL_HOURS:-720}
+      ELEVATION_TIMEOUT_SECONDS: ${ELEVATION_TIMEOUT_SECONDS:-10}
+      ELEVATION_MAX_BATCH: ${ELEVATION_MAX_BATCH:-512}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/v1/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    networks:
+      - f1tb
+
+  frontend:
+    image: ghcr.io/sewaustav/f1trackbuilder-frontend:${F1TB_VERSION:-latest}
+    container_name: f1tb-release-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - f1tb
+
+volumes:
+  pgdata: {}
+
+networks:
+  f1tb: {}

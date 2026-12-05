@@ -1,24 +1,44 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/sewaustav/f1trackbuilder/backend/internal/elevation"
 	"github.com/sewaustav/f1trackbuilder/backend/internal/store"
 )
 
+// ProjectStore is the subset of the database used by HTTP handlers. Keeping it
+// as an interface allows handler tests without a live PostgreSQL instance.
+type ProjectStore interface {
+	Ping(ctx context.Context) error
+	CreateProject(ctx context.Context, name string, data json.RawMessage) (store.Project, error)
+	ListProjects(ctx context.Context, limit, offset int) ([]store.Project, error)
+	GetProject(ctx context.Context, id uuid.UUID) (store.Project, error)
+	UpdateProject(ctx context.Context, id uuid.UUID, name string, data json.RawMessage) (store.Project, error)
+	DeleteProject(ctx context.Context, id uuid.UUID) error
+}
+
+// ElevationProvider is the elevation lookup used by the batch handler.
+type ElevationProvider interface {
+	Name() string
+	Elevations(ctx context.Context, points []elevation.Point) ([]float64, int, error)
+}
+
 type Handler struct {
-	store        *store.Store
-	elevation    *elevation.Provider
+	store        ProjectStore
+	elevation    ElevationProvider
 	maxBatchSize int
 	startedAt    time.Time
 }
 
-func New(st *store.Store, elev *elevation.Provider, maxBatchSize int) *Handler {
+func New(st ProjectStore, elev ElevationProvider, maxBatchSize int) *Handler {
 	return &Handler{
 		store:        st,
 		elevation:    elev,
