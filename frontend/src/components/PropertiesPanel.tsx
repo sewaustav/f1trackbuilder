@@ -1,6 +1,7 @@
 import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
 import { runHomologation } from "../analysis/homologation";
 import { useUiStore } from "../app/uiStore";
+import { ProjectControls } from "./ProjectControls";
 import {
   CAR_DEFAULTS,
   POINT_TYPES,
@@ -176,6 +177,17 @@ export function PropertiesPanel() {
           ›
         </button>
       </div>
+      <section className="panel-section">
+        <h2 className="panel-title">Проект</h2>
+        <div className="panel-body">
+          <ProjectControls />
+          <p className="panel-hint">
+            Импорт понимает GeoJSON этого редактора (включая полный проект) и
+            сторонние линии трасс. Сохранения живут в браузере, текущая трасса
+            восстанавливается после перезагрузки.
+          </p>
+        </div>
+      </section>
       <section className="panel-section">
         <h2 className="panel-title">
           {point ? `Точка ${index} / ${points.length}` : "Свойства"}

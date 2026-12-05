@@ -98,6 +98,27 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
   const closed = project.closed;
   const features: GeoJsonFeature[] = [];
 
+  for (const [index, point] of project.points.entries()) {
+    features.push({
+      type: "Feature",
+      properties: {
+        layer: "control-point",
+        index,
+        name: `P${index + 1}`,
+        type: point.type,
+        eleMode: point.eleMode,
+        eleManual: point.eleManual,
+        bankingDeg: point.bankingDeg,
+        widthM: point.widthM,
+        locked: point.locked,
+      },
+      geometry: {
+        type: "Point",
+        coordinates: [point.lon, point.lat],
+      },
+    });
+  }
+
   if (stations.length >= 2) {
     const ring = buildTrackPolygon(stations, closed);
     if (ring.length >= 4) {
@@ -107,30 +128,88 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
         geometry: { type: "Polygon", coordinates: [ring] },
       });
     }
+    features.push({
+      type: "Feature",
+      properties: { layer: "track-centerline", lengthM: analysis.profile.lengthM, closed },
+      geometry: {
+        type: "LineString",
+        coordinates: stations.map((station) => [station.lon, station.lat]),
+      },
+    });
   }
 
+  const kerbsById = new Map((project.kerbs ?? []).map((kerb) => [kerb.id, kerb]));
   for (const feature of buildKerbs(stations, project.kerbs ?? [], closed).features) {
-    features.push({ ...feature, properties: { layer: "kerb", ...feature.properties } });
+    const source = kerbsById.get(String(feature.properties?.id ?? ""));
+    features.push({
+      ...feature,
+      properties: {
+        layer: "kerb",
+        ...feature.properties,
+        ...(source ? { startS: source.startS, endS: source.endS } : {}),
+      },
+    });
   }
+  const runoffsById = new Map((project.runoffs ?? []).map((runoff) => [runoff.id, runoff]));
   for (const feature of buildRunoffs(stations, project.runoffs ?? [], closed).features) {
-    features.push({ ...feature, properties: { layer: "runoff", ...feature.properties } });
+    const source = runoffsById.get(String(feature.properties?.id ?? ""));
+    features.push({
+      ...feature,
+      properties: {
+        layer: "runoff",
+        ...feature.properties,
+        ...(source
+          ? { startS: source.startS, endS: source.endS, widthM: source.widthM }
+          : {}),
+      },
+    });
   }
+  const structuresById = new Map(
+    (project.structures ?? []).map((structure) => [structure.id, structure]),
+  );
   for (const feature of buildStructures(stations, project.structures ?? [], closed).features) {
-    features.push({ ...feature, properties: { layer: "structure", ...feature.properties } });
+    const source = structuresById.get(String(feature.properties?.id ?? ""));
+    features.push({
+      ...feature,
+      properties: {
+        layer: "structure",
+        ...feature.properties,
+        ...(source
+          ? {
+              startS: source.startS,
+              endS: source.endS,
+              clearanceM: source.clearanceM,
+            }
+          : {}),
+      },
+    });
   }
 
   const startLine = buildTimingLine(stations, closed, project.startS ?? null);
   for (const feature of startLine.features) {
-    features.push({ ...feature, properties: { layer: "start-line" } });
+    features.push({
+      ...feature,
+      properties: { layer: "start-line", s: project.startS ?? null },
+    });
   }
   const finishLine = buildTimingLine(stations, closed, project.finishS ?? null);
   for (const feature of finishLine.features) {
-    features.push({ ...feature, properties: { layer: "finish-line" } });
+    features.push({
+      ...feature,
+      properties: { layer: "finish-line", s: project.finishS ?? null },
+    });
   }
 
   if (project.pitLane) {
     for (const feature of buildPitLaneLine(project.pitLane).features) {
-      features.push({ ...feature, properties: { layer: "pit-lane" } });
+      features.push({
+        ...feature,
+        properties: {
+          layer: "pit-lane",
+          speedLimitKph: project.pitLane.speedLimitKph,
+          limiterStartM: project.pitLane.limiterStartM,
+        },
+      });
     }
     if (project.pitLane.limiterStartM !== null) {
       features.push({
@@ -163,5 +242,18 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
     });
   }
 
-  return JSON.stringify({ type: "FeatureCollection", features }, null, 2);
+  return JSON.stringify(
+    {
+      type: "FeatureCollection",
+      name: project.name,
+      f1tb: {
+        version: 1,
+        savedAt: new Date().toISOString(),
+        project,
+      },
+      features,
+    },
+    null,
+    2,
+  );
 }

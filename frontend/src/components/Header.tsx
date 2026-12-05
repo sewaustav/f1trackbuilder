@@ -17,8 +17,10 @@ export function Header() {
   const setBaseLayer = useUiStore((s) => s.setBaseLayer);
   const rightPanelOpen = useUiStore((s) => s.rightPanelOpen);
   const bottomPanelOpen = useUiStore((s) => s.bottomPanelOpen);
+  const showPoints = useUiStore((s) => s.showPoints);
   const toggleRightPanel = useUiStore((s) => s.toggleRightPanel);
   const toggleBottomPanel = useUiStore((s) => s.toggleBottomPanel);
+  const togglePoints = useUiStore((s) => s.togglePoints);
   const showNotice = useUiStore((s) => s.showNotice);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("geojson");
   const [health, setHealth] = useState<Health>("checking");
@@ -132,6 +134,14 @@ export function Header() {
           title="Нижняя панель профилей (P)"
         >
           Профили
+        </button>
+        <button
+          type="button"
+          className={showPoints ? "active" : ""}
+          onClick={togglePoints}
+          title="Показать или скрыть контрольные точки (H)"
+        >
+          Точки
         </button>
       </div>
 

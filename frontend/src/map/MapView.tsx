@@ -151,6 +151,7 @@ export function MapView() {
   const tool = useProjectStore((s) => s.tool);
   const baseLayer = useUiStore((s) => s.baseLayer);
   const showRacingLine = useUiStore((s) => s.showRacingLine);
+  const showPoints = useUiStore((s) => s.showPoints);
   const showElevation = useUiStore((s) => s.showElevation);
   const showBanking = useUiStore((s) => s.showBanking);
 
@@ -1268,6 +1269,15 @@ export function MapView() {
       showRacingLine ? "visible" : "none",
     );
   }, [ready, showRacingLine]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const map = mapRef.current;
+    if (!map) return;
+    const visibility = showPoints ? "visible" : "none";
+    map.setLayoutProperty("track-points", "visibility", visibility);
+    map.setLayoutProperty("selected-point", "visibility", visibility);
+  }, [ready, showPoints]);
 
   useEffect(() => {
     if (!ready) return;

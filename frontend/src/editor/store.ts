@@ -14,6 +14,7 @@ import {
   type TerrainStatus,
   type Tool,
   type TrackPoint,
+  type TrackProject,
   type TrackStructure,
 } from "../model/types";
 import { closestInsert } from "../geometry/spline";
@@ -100,6 +101,7 @@ interface ProjectStore {
   undo: () => void;
   redo: () => void;
   reset: () => void;
+  loadProject: (project: TrackProject) => void;
 }
 
 const HISTORY_LIMIT = 100;
@@ -538,7 +540,54 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       terrainSignature: null,
       terrainNonce: 0,
     }),
+
+  loadProject: (project) =>
+    set((state) => ({
+      name: project.name,
+      points: project.points.map((point) => ({ ...point })),
+      closed: project.closed,
+      startS: project.closed ? (project.startS ?? null) : null,
+      finishS: project.closed ? (project.finishS ?? null) : null,
+      kerbs: (project.kerbs ?? []).map((kerb) => ({ ...kerb })),
+      runoffs: (project.runoffs ?? []).map((runoff) => ({ ...runoff })),
+      structures: (project.structures ?? []).map((structure) => ({
+        ...structure,
+      })),
+      pitLane: clonePitLane(project.pitLane ?? DEFAULT_PIT_LANE),
+      lineSettings: { ...DEFAULT_LINE_SETTINGS, ...project.lineSettings },
+      car: { ...DEFAULT_CAR, ...project.car },
+      selectedKerbId: null,
+      selectedRunoffId: null,
+      selectedStructureId: null,
+      selectedPointId: null,
+      history: [],
+      future: [],
+      tool: project.closed ? "select" : "draw",
+      terrainSamples: [],
+      terrainStatus: "idle",
+      terrainError: null,
+      terrainSignature: null,
+      terrainNonce: state.terrainNonce + 1,
+    })),
 }));
+
+export function selectTrackProject(state: ProjectStore): TrackProject {
+  return {
+    id: "local",
+    name: state.name,
+    closed: state.closed,
+    points: state.points,
+    car: state.car,
+    startS: state.startS,
+    finishS: state.finishS,
+    kerbs: state.kerbs,
+    runoffs: state.runoffs,
+    structures: state.structures,
+    pitLane: state.pitLane,
+    lineSettings: state.lineSettings,
+    units: "metric",
+  };
+}
 
 export const selectSelectedPoint = (state: ProjectStore): TrackPoint | null =>
   state.points.find((p) => p.id === state.selectedPointId) ?? null;
