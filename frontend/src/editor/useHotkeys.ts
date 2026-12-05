@@ -69,6 +69,9 @@ export function useHotkeys() {
         case "p":
           useUiStore.getState().toggleBottomPanel();
           return;
+        case "h":
+          useUiStore.getState().togglePoints();
+          return;
         case "c":
           if (!store.closed) store.setTool("close");
           return;

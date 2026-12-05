@@ -9,10 +9,12 @@ import { MapView } from "../map/MapView";
 import { useUiStore } from "./uiStore";
 import { useHotkeys } from "../editor/useHotkeys";
 import { useTerrainSampler } from "../editor/useTerrainSampler";
+import { useProjectPersistence } from "../editor/useProjectPersistence";
 
 export function App() {
   useHotkeys();
   useTerrainSampler();
+  useProjectPersistence();
 
   const rightPanelOpen = useUiStore((s) => s.rightPanelOpen);
   const bottomPanelOpen = useUiStore((s) => s.bottomPanelOpen);

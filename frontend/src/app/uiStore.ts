@@ -11,6 +11,7 @@ export type BaseLayer = "street" | "satellite";
 interface UiStore {
   baseLayer: BaseLayer;
   showRacingLine: boolean;
+  showPoints: boolean;
   showElevation: boolean;
   showBanking: boolean;
   rightPanelOpen: boolean;
@@ -22,6 +23,7 @@ interface UiStore {
   notice: string | null;
   setBaseLayer: (layer: BaseLayer) => void;
   toggleRacingLine: () => void;
+  togglePoints: () => void;
   toggleElevation: () => void;
   toggleBanking: () => void;
   toggleRightPanel: () => void;
@@ -40,6 +42,7 @@ const STORAGE_KEY = "f1tb.ui";
 
 interface PersistedUi {
   showRacingLine?: boolean;
+  showPoints?: boolean;
   showElevation?: boolean;
   showBanking?: boolean;
   rightPanelOpen?: boolean;
@@ -68,6 +71,7 @@ function persist(state: UiStore) {
       STORAGE_KEY,
       JSON.stringify({
         showRacingLine: state.showRacingLine,
+        showPoints: state.showPoints,
         showElevation: state.showElevation,
         showBanking: state.showBanking,
         rightPanelOpen: state.rightPanelOpen,
@@ -98,6 +102,7 @@ export const useUiStore = create<UiStore>((set) => {
   return {
     baseLayer: "street",
     showRacingLine: persisted.showRacingLine ?? true,
+    showPoints: persisted.showPoints ?? true,
     showElevation: persisted.showElevation ?? false,
     showBanking: persisted.showBanking ?? false,
     rightPanelOpen: persisted.rightPanelOpen ?? wideScreen,
@@ -110,6 +115,8 @@ export const useUiStore = create<UiStore>((set) => {
     setBaseLayer: (baseLayer) => set({ baseLayer }),
     toggleRacingLine: () =>
       update({ showRacingLine: !useUiStore.getState().showRacingLine }),
+    togglePoints: () =>
+      update({ showPoints: !useUiStore.getState().showPoints }),
     toggleElevation: () =>
       update({
         showElevation: !useUiStore.getState().showElevation,
