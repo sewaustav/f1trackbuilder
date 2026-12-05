@@ -18,6 +18,7 @@ vendor/
 *.sqlite
 *.dump
 *.sql.gz
+*.tar.gz
 
 # Editors / OS
 .idea/

@@ -12,7 +12,7 @@ func (h *Handler) health(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 	defer cancel()
 
-	if err := h.store.Pool.Ping(ctx); err != nil {
+	if err := h.store.Ping(ctx); err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"status":   "unavailable",
 			"database": "down",
