@@ -15,6 +15,9 @@
 
 Теги образов: точная версия (`0.2.0`), минорная (`0.2`) и `latest`.
 
+> **Публичный доступ к образам.** Пакеты GHCR по умолчанию приватные. После первой публикации открой `Packages` репозитория → пакет → `Package settings` → `Change visibility` → `Public` для `f1trackbuilder-backend` и `f1trackbuilder-frontend`. Иначе `docker compose pull` у стороннего пользователя потребует авторизации в GHCR.
+
+
 ## Быстрый запуск готового пакета
 
 Нужен Docker или Podman с Compose. Скачай `compose.release.yaml` и `.env.example` из GitHub Release (или используй файлы из репозитория):
