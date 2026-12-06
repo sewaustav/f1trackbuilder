@@ -46,8 +46,9 @@ jobs:
       - name: Build and push backend
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: infra/Containerfile
+          context: ./backend
+          file: ./backend/Containerfile
+          target: production
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta-backend.outputs.tags }}
@@ -68,8 +69,9 @@ jobs:
       - name: Build and push frontend
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: frontend/Dockerfile
+          context: ./frontend
+          file: ./frontend/Containerfile
+          target: production
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta-frontend.outputs.tags }}

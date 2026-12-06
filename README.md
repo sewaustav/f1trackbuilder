@@ -41,7 +41,7 @@
 | Фронт | React + Vite + TypeScript, MapLibre GL JS, Zustand, собственные SVG-графики профилей |
 | Расчёты | чистые TS-модули `src/geometry`, `src/analysis` (профиль, кривизна, racing line, скорость); при нужде — Web Worker |
 | Бэк | Go, Gin, PostgreSQL (pgx), JWT позже |
-| Инфра | Podman + `podman compose`, multi-stage `Containerfile` |
+| Инфра | Podman + `podman compose`, отдельный multi-stage `Containerfile` для бэка и фронта |
 | Хранение | PostgreSQL JSONB для проектов, таблица кэша высот |
 
 ## Структура репозитория
@@ -49,14 +49,12 @@
 ```
 .
 ├── README.md              # этот файл, быстрый старт
-├── compose.yaml           # Podman Compose: postgres + backend + frontend (profile app)
+├── compose.yaml           # Podman Compose: postgres + backend + frontend
 ├── compose.release.yaml   # запуск готовых GHCR-образов
 ├── Makefile               # короткие команды запуска/разработки/проверки
 ├── .env.example           # шаблон переменных окружения
 ├── .env                   # локальные секреты (не коммитить)
 ├── .github/workflows/     # CI и release (GHCR, GitHub Release)
-├── infra/
-│   └── Containerfile      # multi-stage сборка Go-бэка
 ├── docs/
 │   ├── SPEC.md            # спецификация MVP, модели данных, формулы, критерии приёмки
 │   ├── ARCHITECTURE.md    # архитектура, API, схема БД, потоки данных
@@ -65,13 +63,14 @@
 │   ├── RELEASE.md         # сборка, публикация и запуск релизов
 │   └── ENV.md             # переменные окружения и запуск
 ├── backend/
+│   ├── Containerfile      # dev + production (multi-stage, Go)
 │   ├── cmd/api/            # точка входа Gin API
 │   ├── internal/config/    # env → Config
 │   ├── internal/handler/   # HTTP-хендлеры
 │   ├── internal/store/     # pgx + миграции
 │   └── internal/elevation/ # Terrarium DEM + кэш
 └── frontend/
-    ├── Dockerfile         # production-сборка (Vite build → nginx)
+    ├── Containerfile      # dev (Vite) + production (Vite build → nginx)
     ├── src/map/            # MapLibre, стиль, слои, fit
     ├── src/editor/         # Zustand-состояние, hotkeys, сэмплер рельефа
     ├── src/geometry/       # сплайн, геодезия, полотно, поребрики/вылеты/сооружения, пит-лейн
@@ -93,11 +92,19 @@ make infra-status
 Поднять сразу фронт и бэк (dev-режим):
 
 ```bash
-make app-up            # podman compose --profile app up --build -d
+make app-up            # podman compose up -d --build
 make logs
 ```
 
 Фронт: http://localhost:5173 · API: http://localhost:8080/api/v1/health
+
+Отдельные части стека:
+
+```bash
+make backend-up        # postgres + backend
+make frontend-up       # только frontend (--no-deps)
+make infra-up          # только postgres
+```
 
 ### Запуск готового релиза
 

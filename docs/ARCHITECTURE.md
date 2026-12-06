@@ -176,10 +176,10 @@ CREATE TABLE elevation_cache (
 
 ## 7. Инфраструктура
 
-- `podman compose` поднимает: `postgres` (всегда), `backend` и `frontend` (профиль `app`).
-- Dev-фронт работает через Vite с volume-монтированием; production-образ собирается multi-stage (`vite build` → nginx).
+- `podman compose up -d --build` поднимает весь стек: `postgres`, `backend`, `frontend`. Сервисы можно запускать по отдельности (`up -d postgres`, `up -d postgres backend`, `up -d --no-deps frontend`) — без profiles.
+- У каждого сервиса свой `Containerfile`: `backend/Containerfile` (stage `dev` для `go run`, stage `production` для бинарника) и `frontend/Containerfile` (stage `dev` для Vite, stage `production` для `vite build` → nginx).
 - `compose.release.yaml` использует готовые multi-arch образы из GHCR и не требует сборки исходников.
-- Образ бэка собирается multi-stage из `infra/Containerfile`; финальный образ на Alpine, без CGO.
+- Production-образ бэка собирается из `backend/Containerfile` (`--target production`); финальный образ на Alpine, без CGO.
 - Порты по умолчанию: API `8080`, Vite/nginx `5173`, Postgres `5432` — переопределяются через `.env`.
 - Volumes: `pgdata` (БД), `frontend_node_modules` (зависимости dev-фронта).
 

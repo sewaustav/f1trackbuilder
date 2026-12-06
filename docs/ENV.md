@@ -54,8 +54,24 @@ make infra-up
 Всё приложение в контейнерах (dev-режим, исходники монтируются в контейнер):
 
 ```bash
-make app-up
+make app-up            # или: podman compose up -d --build
 ```
+
+Отдельные сервисы:
+
+```bash
+make backend-up        # postgres + backend
+make frontend-up       # только frontend (--no-deps)
+```
+
+Напрямую через Compose:
+
+```bash
+podman compose up -d --build postgres backend
+podman compose up -d --no-deps frontend
+```
+
+У каждого сервиса свой `Containerfile`: `backend/Containerfile` и `frontend/Containerfile`. В dev-режиме используются стадии `dev`, в релизе — `--target production`.
 
 Production-подобный запуск готовых GHCR-образов:
 
