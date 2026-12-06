@@ -11,7 +11,7 @@ import { useUiStore } from "../app/uiStore";
 import { useAuthStore } from "../auth/store";
 import { selectTrackProject, useProjectStore } from "../editor/store";
 import { importTrackFromGeoJson } from "../export/import";
-import { fitTrack } from "../map/mapRef";
+import { focusProject } from "../map/mapRef";
 import {
   deleteLocalProject,
   listLocalProjects,
@@ -77,7 +77,7 @@ export function ProjectControls() {
         stripExtension(file.name),
       );
       useProjectStore.getState().loadProject(project);
-      fitTrack(project.points);
+      focusProject(project.points, project.view);
       const warning = warnings.length > 0 ? ` ${warnings.join(" ")}` : "";
       showNotice(
         `Импортировано: «${project.name}», точек ${project.points.length}.${warning}`,
@@ -122,7 +122,7 @@ export function ProjectControls() {
       revision: loaded.revision,
       syncStatus: loaded.revision === null ? "local" : "synced",
     });
-    fitTrack(loaded.project.points);
+    focusProject(loaded.project.points, loaded.project.view);
     showNotice(`Загружено: «${loaded.project.name}»`);
   };
 
@@ -179,7 +179,7 @@ export function ProjectControls() {
         revision: loaded.revision,
         syncStatus: "synced",
       });
-      fitTrack(loaded.project.points);
+      focusProject(loaded.project.points, loaded.project.view);
       showNotice(`Загружено из облака: «${loaded.project.name}»`);
     } catch (error) {
       showNotice(

@@ -10,6 +10,34 @@ export function getMap(): MapLibreMap | null {
   return current;
 }
 
+export interface MapView {
+  center: [number, number];
+  zoom: number;
+}
+
+/** Current camera, persisted with the project so exports reopen in place. */
+export function getMapView(): MapView | undefined {
+  const map = getMap();
+  if (!map) return undefined;
+  const center = map.getCenter();
+  return { center: [center.lng, center.lat], zoom: map.getZoom() };
+}
+
+/** Restore a saved camera when the map is ready; otherwise fall back to fit. */
+export function focusProject(
+  points: { lat: number; lon: number }[],
+  view?: MapView,
+): void {
+  if (view) {
+    const map = getMap();
+    if (map) {
+      map.jumpTo({ center: view.center, zoom: view.zoom });
+      return;
+    }
+  }
+  fitTrack(points);
+}
+
 export function fitTrack(points: { lat: number; lon: number }[]) {
   const map = getMap();
   if (!map || points.length === 0) return;

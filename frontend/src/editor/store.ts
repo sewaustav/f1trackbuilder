@@ -18,6 +18,7 @@ import {
   type TrackStructure,
 } from "../model/types";
 import { closestInsert } from "../geometry/spline";
+import { getMapView } from "../map/mapRef";
 
 interface Snapshot {
   points: TrackPoint[];
@@ -644,6 +645,7 @@ export function selectTrackProject(state: ProjectStore): TrackProject {
     pitLane: state.pitLane,
     lineSettings: state.lineSettings,
     units: "metric",
+    view: getMapView(),
   };
 }
 

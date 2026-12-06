@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 
 import { useUiStore } from "../app/uiStore";
+import { focusProject } from "../map/mapRef";
 import {
   clearCurrentProject,
   loadCurrentProject,
@@ -25,6 +26,7 @@ export function useProjectPersistence() {
       const saved = loadCurrentProject();
       if (saved) {
         initial.loadProject(saved.project, { revision: saved.revision });
+        focusProject(saved.project.points, saved.project.view);
         useUiStore
           .getState()
           .showNotice(`Восстановлена локальная трасса «${saved.project.name}»`);
