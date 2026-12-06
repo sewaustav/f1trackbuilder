@@ -86,8 +86,8 @@ make build VERSION=dev
 Собирает production-образы локально:
 
 ```bash
-docker build -f backend/Containerfile --target production -t f1trackbuilder-backend:dev ./backend
-docker build -f frontend/Containerfile --target production -t f1trackbuilder-frontend:dev ./frontend
+docker build -f backend/Dockerfile --target production -t f1trackbuilder-backend:dev ./backend
+docker build -f frontend/Dockerfile --target production -t f1trackbuilder-frontend:dev ./frontend
 ```
 
 ## Как выпустить версию

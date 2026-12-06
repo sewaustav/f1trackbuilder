@@ -74,8 +74,8 @@ test-integration:
 	@cd backend && go test ./internal/store -run TestAuthAndProjectsIntegration -v
 
 build:
-	$(CONTAINER) build -f backend/Containerfile --target production -t f1trackbuilder-backend:$(VERSION) ./backend
-	$(CONTAINER) build -f frontend/Containerfile --target production -t f1trackbuilder-frontend:$(VERSION) ./frontend
+	$(CONTAINER) build -f backend/Dockerfile --target production -t f1trackbuilder-backend:$(VERSION) ./backend
+	$(CONTAINER) build -f frontend/Dockerfile --target production -t f1trackbuilder-frontend:$(VERSION) ./frontend
 
 bundle:
 	tar -czf f1trackbuilder-$(VERSION).tar.gz compose.release.yaml .env.example README.md docs/RELEASE.md

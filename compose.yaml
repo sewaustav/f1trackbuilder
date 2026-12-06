@@ -34,7 +34,7 @@ services:
     image: f1trackbuilder-backend:dev
     build:
       context: ./backend
-      dockerfile: Containerfile
+      dockerfile: Dockerfile
       target: dev
     container_name: f1tb-backend
     restart: unless-stopped
@@ -84,7 +84,7 @@ services:
     image: f1trackbuilder-frontend:dev
     build:
       context: ./frontend
-      dockerfile: Containerfile
+      dockerfile: Dockerfile
       target: dev
     container_name: f1tb-frontend
     restart: unless-stopped

@@ -41,7 +41,7 @@
 | Фронт | React + Vite + TypeScript, MapLibre GL JS, Zustand, собственные SVG-графики профилей |
 | Расчёты | чистые TS-модули `src/geometry`, `src/analysis` (профиль, кривизна, racing line, скорость); при нужде — Web Worker |
 | Бэк | Go, Gin, PostgreSQL (pgx), JWT позже |
-| Инфра | Podman + `podman compose`, отдельный multi-stage `Containerfile` для бэка и фронта |
+| Инфра | Podman + `podman compose`, отдельный multi-stage `Dockerfile` для бэка и фронта |
 | Хранение | PostgreSQL JSONB для проектов, таблица кэша высот |
 
 ## Структура репозитория
@@ -63,14 +63,14 @@
 │   ├── RELEASE.md         # сборка, публикация и запуск релизов
 │   └── ENV.md             # переменные окружения и запуск
 ├── backend/
-│   ├── Containerfile      # dev + production (multi-stage, Go)
+│   ├── Dockerfile      # dev + production (multi-stage, Go)
 │   ├── cmd/api/            # точка входа Gin API
 │   ├── internal/config/    # env → Config
 │   ├── internal/handler/   # HTTP-хендлеры
 │   ├── internal/store/     # pgx + миграции
 │   └── internal/elevation/ # Terrarium DEM + кэш
 └── frontend/
-    ├── Containerfile      # dev (Vite) + production (Vite build → nginx)
+    ├── Dockerfile      # dev (Vite) + production (Vite build → nginx)
     ├── src/map/            # MapLibre, стиль, слои, fit
     ├── src/editor/         # Zustand-состояние, hotkeys, сэмплер рельефа
     ├── src/geometry/       # сплайн, геодезия, полотно, поребрики/вылеты/сооружения, пит-лейн

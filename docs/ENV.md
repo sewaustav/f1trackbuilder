@@ -71,7 +71,7 @@ podman compose up -d --build postgres backend
 podman compose up -d --no-deps frontend
 ```
 
-У каждого сервиса свой `Containerfile`: `backend/Containerfile` и `frontend/Containerfile`. В dev-режиме используются стадии `dev`, в релизе — `--target production`.
+У каждого сервиса свой `Dockerfile`: `backend/Dockerfile` и `frontend/Dockerfile`. В dev-режиме используются стадии `dev`, в релизе — `--target production`.
 
 Production-подобный запуск готовых GHCR-образов:
 

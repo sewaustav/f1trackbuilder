@@ -21,7 +21,7 @@
 - [x] Архитектура и API (`docs/ARCHITECTURE.md`)
 - [x] Правила проекта (`docs/RULES.md`)
 - [x] Переменные окружения и запуск (`docs/ENV.md`, `.env.example`)
-- [x] Podman Compose + Containerfile на каждый сервис (`backend/`, `frontend/`) + Makefile
+- [x] Podman Compose + Dockerfile на каждый сервис (`backend/`, `frontend/`) + Makefile
 - [x] Запуск всего стека и сервисов по отдельности без profiles (`podman compose up -d`)
 - [x] `.gitignore`
 - [x] Проверить `make infra-up` на чистом окружении (проверено через Docker Compose; Podman в среде разработки не установлен)
