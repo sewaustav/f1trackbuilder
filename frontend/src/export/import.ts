@@ -32,6 +32,14 @@ export interface GeoJsonImportResult {
   warnings: string[];
 }
 
+export const CURRENT_SCHEMA_VERSION = 1;
+
+function normalizeSchemaVersion(raw: unknown): 1 {
+  if (raw === undefined || raw === null) return 1;
+  if (raw === CURRENT_SCHEMA_VERSION) return 1;
+  throw new Error(`Неподдерживаемая версия проекта: ${String(raw)}`);
+}
+
 const KERB_TYPES = new Set(Object.keys(KERB_SPECS));
 const RUNOFF_TYPES = new Set(Object.keys(RUNOFF_SPECS));
 const STRUCTURE_TYPES = new Set(STRUCTURE_KINDS.map((kind) => kind.value));
@@ -304,7 +312,8 @@ export function normalizeTrackProject(
   const finishS = closed ? optionalNumber(raw.finishS) : null;
 
   return {
-    id: text(raw.id, "imported"),
+    id: text(raw.id, newId()),
+    schemaVersion: normalizeSchemaVersion(raw.schemaVersion),
     name: text(raw.name, fallbackName),
     closed,
     points,

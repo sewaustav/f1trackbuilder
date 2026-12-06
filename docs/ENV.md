@@ -25,6 +25,13 @@ cp .env.example .env
 | `POSTGRES_PASSWORD` | `change-me` | Пароль БД (обязательно поменять вне локалки) |
 | `DATABASE_URL` | собирается из значений выше | Полный DSN для бэка |
 | `CORS_ORIGINS` | `http://localhost:5173` | Разрешённые origin'ы, через запятую |
+| `AUTH_SESSION_TTL_HOURS` | `720` | Время жизни серверной сессии (30 дней) |
+| `AUTH_BCRYPT_COST` | `12` | Стоимость bcrypt (4–15); в тестах используется 4 |
+| `AUTH_ALLOW_REGISTRATION` | `true` | Разрешить самостоятельную регистрацию |
+| `OAUTH_FRONTEND_URL` | первый `CORS_ORIGINS` | Куда редиректить после OAuth (`/#oauth_token=...`) |
+| `OAUTH_REDIRECT_BASE_URL` | `http://localhost:8080` | Публичный базовый URL API для callback-URL провайдеров |
+| `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | пусто | Включают Google OAuth, если заданы оба |
+| `OAUTH_GITHUB_CLIENT_ID` / `OAUTH_GITHUB_CLIENT_SECRET` | пусто | Включают GitHub OAuth, если заданы оба |
 | `VITE_API_BASE_URL` | `http://localhost:8080` | Базовый URL API для фронта (вшивается в production-сборку) |
 | `VITE_SATELLITE_TILES_URL` | Esri World Imagery | Тайлы спутника |
 | `F1TB_VERSION` | `latest` | Тег GHCR-образов для `compose.release.yaml` |
@@ -111,3 +118,4 @@ cd frontend && npm test
 - При смене портов синхронизируй `CORS_ORIGINS` и `VITE_API_BASE_URL`.
 - `VITE_API_BASE_URL` в production-образе вшивается на этапе сборки. Для удалённого сервера пересобери frontend-образ с нужным build-arg или задай repository variable `VITE_API_BASE_URL` в GitHub Actions.
 - `ELEVATION_TILE_URL` по умолчанию указывает на публичный Terrarium; для production лучше зеркалировать тайлы/использовать свой провайдер.
+- OAuth-callback должен быть доступен снаружи по HTTPS. Укажи `OAUTH_REDIRECT_BASE_URL` и зарегистрируй в провайдере точный URL `.../api/v1/auth/oauth/{google|github}/callback`. В production state-cookie выставляется с `Secure`.

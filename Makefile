@@ -66,7 +66,7 @@ check: check-backend check-frontend
 
 test-integration:
 	@test -n "$$TEST_DATABASE_URL" || (echo "Нужен TEST_DATABASE_URL, например postgres://f1tb:change-me@localhost:55432/f1trackbuilder?sslmode=disable" && exit 1)
-	@cd backend && go test ./internal/store -run TestProjectCRUDIntegration -v
+	@cd backend && go test ./internal/store -run TestAuthAndProjectsIntegration -v
 
 build:
 	$(CONTAINER) build -f infra/Containerfile -t f1trackbuilder-backend:$(VERSION) .

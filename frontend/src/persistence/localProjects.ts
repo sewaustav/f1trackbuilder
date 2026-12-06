@@ -11,10 +11,16 @@ export interface LocalProjectMeta {
   savedAt: string;
   points: number;
   closed: boolean;
+  revision: number | null;
 }
 
 interface LocalProjectRecord extends LocalProjectMeta {
   project: TrackProject;
+}
+
+export interface LoadedLocalProject {
+  project: TrackProject;
+  revision: number | null;
 }
 
 function storage(): Storage | null {
@@ -47,6 +53,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function readRevision(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0
+    ? value
+    : null;
+}
+
 function readRecord(value: unknown): LocalProjectRecord | null {
   if (!isRecord(value)) return null;
   if (typeof value.id !== "string" || !isRecord(value.project)) return null;
@@ -63,6 +75,7 @@ function readRecord(value: unknown): LocalProjectRecord | null {
       typeof value.savedAt === "string" ? value.savedAt : new Date(0).toISOString(),
     points,
     closed: project.closed === true,
+    revision: readRevision(value.revision),
     project: value.project as unknown as TrackProject,
   };
 }
@@ -75,10 +88,14 @@ function readSaved(): LocalProjectRecord[] {
     .filter((record): record is LocalProjectRecord => record !== null);
 }
 
-export function saveCurrentProject(project: TrackProject): void {
+export function saveCurrentProject(
+  project: TrackProject,
+  revision: number | null,
+): void {
   try {
     writeJson(CURRENT_KEY, {
       savedAt: new Date().toISOString(),
+      revision,
       project,
     });
   } catch {
@@ -86,11 +103,14 @@ export function saveCurrentProject(project: TrackProject): void {
   }
 }
 
-export function loadCurrentProject(): TrackProject | null {
+export function loadCurrentProject(): LoadedLocalProject | null {
   const payload = readJson(CURRENT_KEY);
   if (!isRecord(payload) || !isRecord(payload.project)) return null;
   try {
-    return normalizeTrackProject(payload.project, "Восстановленная трасса");
+    return {
+      project: normalizeTrackProject(payload.project, "Восстановленная трасса"),
+      revision: readRevision(payload.revision),
+    };
   } catch {
     return null;
   }
@@ -108,32 +128,34 @@ export function clearCurrentProject(): void {
 
 export function listLocalProjects(): LocalProjectMeta[] {
   return readSaved()
-    .map(({ id, name, savedAt, points, closed }) => ({
+    .map(({ id, name, savedAt, points, closed, revision }) => ({
       id,
       name,
       savedAt,
       points,
       closed,
+      revision,
     }))
     .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
-export function saveLocalProject(project: TrackProject): LocalProjectMeta {
+export function saveLocalProject(
+  project: TrackProject,
+  revision: number | null,
+): LocalProjectMeta {
   const record: LocalProjectRecord = {
-    id:
-      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID()
-        : `local-${Date.now().toString(36)}`,
+    id: project.id,
     name: project.name.trim() || "Локальная трасса",
     savedAt: new Date().toISOString(),
     points: project.points.length,
     closed: project.closed,
+    revision,
     project: JSON.parse(JSON.stringify(project)) as TrackProject,
   };
 
   let next = [
     record,
-    ...readSaved().filter((item) => item.name !== record.name),
+    ...readSaved().filter((item) => item.id !== record.id && item.name !== record.name),
   ].slice(0, MAX_SAVED);
 
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -145,6 +167,7 @@ export function saveLocalProject(project: TrackProject): LocalProjectMeta {
         savedAt: record.savedAt,
         points: record.points,
         closed: record.closed,
+        revision: record.revision,
       };
     } catch {
       if (next.length <= 1) break;
@@ -154,11 +177,14 @@ export function saveLocalProject(project: TrackProject): LocalProjectMeta {
   throw new Error("Не удалось сохранить локально: хранилище браузера заполнено");
 }
 
-export function loadLocalProject(id: string): TrackProject | null {
+export function loadLocalProject(id: string): LoadedLocalProject | null {
   const record = readSaved().find((item) => item.id === id);
   if (!record) return null;
   try {
-    return normalizeTrackProject(record.project, record.name);
+    return {
+      project: normalizeTrackProject(record.project, record.name),
+      revision: record.revision,
+    };
   } catch {
     return null;
   }

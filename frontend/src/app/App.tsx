@@ -10,11 +10,17 @@ import { useUiStore } from "./uiStore";
 import { useHotkeys } from "../editor/useHotkeys";
 import { useTerrainSampler } from "../editor/useTerrainSampler";
 import { useProjectPersistence } from "../editor/useProjectPersistence";
+import { useUnsavedGuard } from "../editor/useUnsavedGuard";
+import { useAutoSync } from "../editor/useAutoSync";
+import { useAuthBootstrap } from "../auth/useAuthBootstrap";
 
 export function App() {
   useHotkeys();
   useTerrainSampler();
   useProjectPersistence();
+  useUnsavedGuard();
+  useAutoSync();
+  useAuthBootstrap();
 
   const rightPanelOpen = useUiStore((s) => s.rightPanelOpen);
   const bottomPanelOpen = useUiStore((s) => s.bottomPanelOpen);

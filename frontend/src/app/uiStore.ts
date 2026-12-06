@@ -17,6 +17,7 @@ interface UiStore {
   rightPanelOpen: boolean;
   bottomPanelOpen: boolean;
   telemetryOpen: boolean;
+  autoSync: boolean;
   kerbType: KerbType;
   runoffType: RunOffType;
   structureKind: TrackStructureKind;
@@ -31,6 +32,7 @@ interface UiStore {
   openTelemetry: () => void;
   closeTelemetry: () => void;
   toggleTelemetry: () => void;
+  setAutoSync: (enabled: boolean) => void;
   setKerbType: (type: KerbType) => void;
   setRunoffType: (type: RunOffType) => void;
   setStructureKind: (kind: TrackStructureKind) => void;
@@ -47,6 +49,7 @@ interface PersistedUi {
   showBanking?: boolean;
   rightPanelOpen?: boolean;
   bottomPanelOpen?: boolean;
+  autoSync?: boolean;
   kerbType?: KerbType;
   runoffType?: RunOffType;
   structureKind?: TrackStructureKind;
@@ -76,6 +79,7 @@ function persist(state: UiStore) {
         showBanking: state.showBanking,
         rightPanelOpen: state.rightPanelOpen,
         bottomPanelOpen: state.bottomPanelOpen,
+        autoSync: state.autoSync,
         kerbType: state.kerbType,
         runoffType: state.runoffType,
         structureKind: state.structureKind,
@@ -108,6 +112,8 @@ export const useUiStore = create<UiStore>((set) => {
     rightPanelOpen: persisted.rightPanelOpen ?? wideScreen,
     bottomPanelOpen: persisted.bottomPanelOpen ?? true,
     telemetryOpen: false,
+    // Auto-sync is opt-in: local-first by default.
+    autoSync: persisted.autoSync ?? false,
     kerbType: persisted.kerbType ?? "painted",
     runoffType: persisted.runoffType ?? "asphalt",
     structureKind: persisted.structureKind ?? "bridge",
@@ -135,6 +141,7 @@ export const useUiStore = create<UiStore>((set) => {
     closeTelemetry: () => set({ telemetryOpen: false }),
     toggleTelemetry: () =>
       set({ telemetryOpen: !useUiStore.getState().telemetryOpen }),
+    setAutoSync: (autoSync) => update({ autoSync }),
     setKerbType: (kerbType) => update({ kerbType }),
     setRunoffType: (runoffType) => update({ runoffType }),
     setStructureKind: (structureKind) => update({ structureKind }),

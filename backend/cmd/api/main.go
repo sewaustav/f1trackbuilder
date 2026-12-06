@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/sewaustav/f1trackbuilder/backend/internal/auth"
 	"github.com/sewaustav/f1trackbuilder/backend/internal/config"
 	"github.com/sewaustav/f1trackbuilder/backend/internal/elevation"
 	"github.com/sewaustav/f1trackbuilder/backend/internal/handler"
@@ -61,7 +62,15 @@ func run() error {
 		st,
 		cfg.Elevation.CacheTTL,
 	)
-	h := handler.New(st, elev, cfg.Elevation.MaxBatchSize)
+	h := handler.New(st, elev, handler.Options{
+		ElevationMaxBatch: cfg.Elevation.MaxBatchSize,
+		SessionTTL:        cfg.Auth.SessionTTL,
+		BcryptCost:        cfg.Auth.BcryptCost,
+		AllowRegistration: cfg.Auth.AllowRegistration,
+		OAuth:             oauthRegistry(cfg.Auth.OAuth.Providers),
+		FrontendURL:       cfg.Auth.OAuth.FrontendURL,
+		SecureCookies:     cfg.AppEnv == "production",
+	})
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.BackendPort,
@@ -74,6 +83,8 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	go cleanupSessions(ctx, st)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -97,6 +108,40 @@ func run() error {
 	}
 	slog.Info("server stopped")
 	return nil
+}
+
+func cleanupSessions(ctx context.Context, st *store.Store) {
+	ticker := time.NewTicker(6 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			if err := st.DeleteExpiredSessions(cleanupCtx); err != nil {
+				slog.Warn("session cleanup failed", "error", err)
+			}
+			cancel()
+		}
+	}
+}
+
+func oauthRegistry(configured []config.OAuthProvider) *auth.OAuthRegistry {
+	providers := make([]auth.OAuthProvider, 0, len(configured))
+	for _, provider := range configured {
+		switch provider.Name {
+		case "google":
+			providers = append(providers, auth.GoogleProvider(
+				provider.ClientID, provider.ClientSecret, provider.RedirectURL,
+			))
+		case "github":
+			providers = append(providers, auth.GitHubProvider(
+				provider.ClientID, provider.ClientSecret, provider.RedirectURL,
+			))
+		}
+	}
+	return auth.NewOAuthRegistry(providers)
 }
 
 func setupLogger(level string) {
