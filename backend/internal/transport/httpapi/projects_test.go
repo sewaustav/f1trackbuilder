@@ -1,4 +1,4 @@
-package handler
+package httpapi
 
 import (
 	"bytes"
@@ -6,273 +6,50 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"sort"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/sewaustav/f1trackbuilder/backend/internal/store"
+	"github.com/sewaustav/f1trackbuilder/backend/internal/auth"
+	elevprovider "github.com/sewaustav/f1trackbuilder/backend/internal/elevation"
+	"github.com/sewaustav/f1trackbuilder/backend/internal/model"
+	"github.com/sewaustav/f1trackbuilder/backend/internal/repository/memory"
+	authsvc "github.com/sewaustav/f1trackbuilder/backend/internal/service/auth"
+	elevsvc "github.com/sewaustav/f1trackbuilder/backend/internal/service/elevation"
+	projectsvc "github.com/sewaustav/f1trackbuilder/backend/internal/service/project"
 )
 
-type fakeSession struct {
-	userID    uuid.UUID
-	expiresAt time.Time
+type testElevation struct {
+	batch func(context.Context, []elevprovider.Point) (elevsvc.Result, error)
 }
 
-type fakeStore struct {
-	mu          sync.Mutex
-	users       map[uuid.UUID]store.User
-	credentials map[string]store.Credential
-	sessions    map[string]fakeSession
-	projects    map[uuid.UUID]store.Project
+func (t testElevation) Batch(
+	ctx context.Context,
+	points []elevprovider.Point,
+) (elevsvc.Result, error) {
+	if t.batch != nil {
+		return t.batch(ctx, points)
+	}
+	return elevsvc.Result{}, nil
 }
 
-func newFakeStore() *fakeStore {
-	return &fakeStore{
-		users:       make(map[uuid.UUID]store.User),
-		credentials: make(map[string]store.Credential),
-		sessions:    make(map[string]fakeSession),
-		projects:    make(map[uuid.UUID]store.Project),
-	}
+func newTestHandler() (*Handler, *memory.Store) {
+	return newTestHandlerWithElevation(testElevation{})
 }
 
-func (f *fakeStore) Ping(context.Context) error { return nil }
-
-func (f *fakeStore) CreateUserWithPassword(
-	_ context.Context, email, displayName, secretHash string,
-) (store.User, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, exists := f.credentials[email]; exists {
-		return store.User{}, store.ErrConflict
-	}
-	now := time.Now().UTC()
-	user := store.User{
-		ID:          uuid.New(),
-		Email:       email,
-		DisplayName: displayName,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
-	f.users[user.ID] = user
-	f.credentials[email] = store.Credential{User: user, SecretHash: secretHash}
-	return user, nil
-}
-
-func (f *fakeStore) GetPasswordCredential(_ context.Context, email string) (store.Credential, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	credential, ok := f.credentials[email]
-	if !ok {
-		return store.Credential{}, store.ErrNotFound
-	}
-	return credential, nil
-}
-
-func (f *fakeStore) GetUser(_ context.Context, id uuid.UUID) (store.User, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	user, ok := f.users[id]
-	if !ok {
-		return store.User{}, store.ErrNotFound
-	}
-	return user, nil
-}
-
-func (f *fakeStore) GetOrCreateOAuthUser(
-	_ context.Context, provider, subject, email, displayName string,
-) (store.User, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, credential := range f.credentials {
-		if credential.User.Email == email {
-			return credential.User, nil
-		}
-	}
-	now := time.Now().UTC()
-	user := store.User{
-		ID:          uuid.New(),
-		Email:       email,
-		DisplayName: displayName,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
-	f.users[user.ID] = user
-	f.credentials[email] = store.Credential{User: user}
-	return user, nil
-}
-
-func (f *fakeStore) CreateSession(
-	_ context.Context, tokenHash string, userID uuid.UUID, expiresAt time.Time,
-) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.sessions[tokenHash] = fakeSession{userID: userID, expiresAt: expiresAt}
-	return nil
-}
-
-func (f *fakeStore) GetSessionUser(_ context.Context, tokenHash string) (store.User, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	session, ok := f.sessions[tokenHash]
-	if !ok || session.expiresAt.Before(time.Now()) {
-		return store.User{}, store.ErrNotFound
-	}
-	user, ok := f.users[session.userID]
-	if !ok {
-		return store.User{}, store.ErrNotFound
-	}
-	return user, nil
-}
-
-func (f *fakeStore) TouchSession(context.Context, string) error { return nil }
-
-func (f *fakeStore) DeleteSession(_ context.Context, tokenHash string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.sessions, tokenHash)
-	return nil
-}
-
-func (f *fakeStore) DeleteExpiredSessions(context.Context) error { return nil }
-
-func (f *fakeStore) CreateProject(
-	_ context.Context, ownerID, id uuid.UUID, name string,
-	data json.RawMessage, schemaVersion int,
-) (store.Project, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if id == uuid.Nil {
-		id = uuid.New()
-	}
-	if _, exists := f.projects[id]; exists {
-		return store.Project{}, store.ErrConflict
-	}
-	now := time.Now().UTC()
-	owner := ownerID
-	project := store.Project{
-		ID:            id,
-		OwnerID:       &owner,
-		Name:          name,
-		Data:          append(json.RawMessage(nil), data...),
-		Revision:      1,
-		SchemaVersion: schemaVersion,
-		Visibility:    "private",
-		CreatedAt:     now,
-		UpdatedAt:     now,
-	}
-	f.projects[id] = project
-	return project, nil
-}
-
-func (f *fakeStore) GetProjectForUser(
-	_ context.Context, id, userID uuid.UUID,
-) (store.Project, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	project, ok := f.projects[id]
-	if !ok || project.OwnerID == nil || *project.OwnerID != userID {
-		return store.Project{}, store.ErrNotFound
-	}
-	return project, nil
-}
-
-func (f *fakeStore) ListProjectSummaries(
-	_ context.Context, userID uuid.UUID, limit, offset int,
-) ([]store.ProjectSummary, int, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	all := make([]store.ProjectSummary, 0, len(f.projects))
-	for _, project := range f.projects {
-		if project.OwnerID == nil || *project.OwnerID != userID {
-			continue
-		}
-		all = append(all, summarize(project))
-	}
-	sort.Slice(all, func(i, j int) bool {
-		return all[i].UpdatedAt.After(all[j].UpdatedAt)
-	})
-
-	total := len(all)
-	if offset >= total {
-		return []store.ProjectSummary{}, total, nil
-	}
-	all = all[offset:]
-	if limit > 0 && limit < len(all) {
-		all = all[:limit]
-	}
-	return all, total, nil
-}
-
-func summarize(project store.Project) store.ProjectSummary {
-	var parsed struct {
-		Points    []json.RawMessage `json:"points"`
-		Closed    bool              `json:"closed"`
-		SchemaVer int               `json:"schemaVersion"`
-	}
-	_ = json.Unmarshal(project.Data, &parsed)
-	return store.ProjectSummary{
-		ID:            project.ID,
-		Name:          project.Name,
-		Revision:      project.Revision,
-		SchemaVersion: project.SchemaVersion,
-		Points:        len(parsed.Points),
-		Closed:        parsed.Closed,
-		Visibility:    project.Visibility,
-		CreatedAt:     project.CreatedAt,
-		UpdatedAt:     project.UpdatedAt,
-	}
-}
-
-func (f *fakeStore) UpdateProject(
-	_ context.Context, id, actorID uuid.UUID, expectedRevision int,
-	name string, data json.RawMessage, schemaVersion int,
-) (store.Project, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	project, ok := f.projects[id]
-	if !ok || project.OwnerID == nil || *project.OwnerID != actorID {
-		return store.Project{}, store.ErrNotFound
-	}
-	if expectedRevision >= 0 && project.Revision != expectedRevision {
-		return store.Project{}, store.ErrConflict
-	}
-	project.Name = name
-	project.Data = append(json.RawMessage(nil), data...)
-	project.SchemaVersion = schemaVersion
-	project.Revision++
-	project.UpdatedAt = time.Now().UTC()
-	f.projects[id] = project
-	return project, nil
-}
-
-func (f *fakeStore) DeleteProject(
-	_ context.Context, id, actorID uuid.UUID, expectedRevision int,
-) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	project, ok := f.projects[id]
-	if !ok || project.OwnerID == nil || *project.OwnerID != actorID {
-		return store.ErrNotFound
-	}
-	if expectedRevision >= 0 && project.Revision != expectedRevision {
-		return store.ErrConflict
-	}
-	delete(f.projects, id)
-	return nil
-}
-
-func newTestHandler() (*Handler, *fakeStore) {
-	fake := newFakeStore()
-	return New(fake, nil, Options{
-		ElevationMaxBatch: 512,
+func newTestHandlerWithElevation(elevation ElevationService) (*Handler, *memory.Store) {
+	store := memory.New()
+	authService := authsvc.New(store, authsvc.Config{
 		SessionTTL:        time.Hour,
 		BcryptCost:        4,
 		AllowRegistration: true,
-	}), fake
+		OAuth:             auth.NewOAuthRegistry(nil),
+	})
+	h := New(authService, projectsvc.New(store), elevation, Options{
+		HealthCheck: store.Ping,
+	})
+	return h, store
 }
 
 func performRequest(h *Handler, method, path, body, token string) *httptest.ResponseRecorder {
@@ -306,7 +83,7 @@ func performWithIfMatch(h *Handler, method, path, body, token, ifMatch string) *
 
 type sessionPayload struct {
 	Token string     `json:"token"`
-	User  store.User `json:"user"`
+	User  model.User `json:"user"`
 }
 
 func registerUser(t *testing.T, h *Handler, email, password string) sessionPayload {
@@ -398,8 +175,15 @@ func TestAuthErrors(t *testing.T) {
 }
 
 func TestRegistrationCanBeDisabled(t *testing.T) {
-	fake := newFakeStore()
-	h := New(fake, nil, Options{SessionTTL: time.Hour, BcryptCost: 4, AllowRegistration: false})
+	store := memory.New()
+	authService := authsvc.New(store, authsvc.Config{
+		SessionTTL:        time.Hour,
+		BcryptCost:        4,
+		AllowRegistration: false,
+	})
+	h := New(authService, projectsvc.New(store), testElevation{}, Options{
+		HealthCheck: store.Ping,
+	})
 	rec := performRequest(h, http.MethodPost, "/api/v1/auth/register",
 		`{"email":"a@b.com","password":"correct-horse"}`, "")
 	if rec.Code != http.StatusForbidden {
@@ -430,7 +214,7 @@ func TestProjectCRUD(t *testing.T) {
 	if got := create.Header().Get("ETag"); got != `"1"` {
 		t.Fatalf("create ETag = %q, want \"1\"", got)
 	}
-	var created store.Project
+	var created model.Project
 	if err := json.Unmarshal(create.Body.Bytes(), &created); err != nil {
 		t.Fatalf("decode create: %v", err)
 	}
@@ -497,7 +281,7 @@ func TestProjectCRUD(t *testing.T) {
 			t.Fatalf("status = %d, want 409: %s", rec.Code, rec.Body.String())
 		}
 		var payload struct {
-			Current store.Project `json:"current"`
+			Current model.Project `json:"current"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 			t.Fatalf("decode conflict: %v", err)
@@ -538,6 +322,37 @@ func TestProjectCRUD(t *testing.T) {
 			t.Fatalf("get after delete status = %d, want 404", rec.Code)
 		}
 	})
+}
+
+func TestCreateProjectConflictKeepsLegacyPayload(t *testing.T) {
+	h, _ := newTestHandler()
+	session := registerUser(t, h, "duplicate@example.com", "correct-horse")
+	id := uuid.New()
+	body := `{"id":"` + id.String() + `","name":"First","data":{"schemaVersion":1,"points":[]}}`
+
+	create := performRequest(h, http.MethodPost, "/api/v1/projects", body, session.Token)
+	if create.Code != http.StatusCreated {
+		t.Fatalf("create status = %d: %s", create.Code, create.Body.String())
+	}
+
+	duplicate := performRequest(h, http.MethodPost, "/api/v1/projects", body, session.Token)
+	if duplicate.Code != http.StatusConflict {
+		t.Fatalf("duplicate status = %d, want 409: %s", duplicate.Code, duplicate.Body.String())
+	}
+	var payload struct {
+		Error   string          `json:"error"`
+		Message string          `json:"message"`
+		Current json.RawMessage `json:"current"`
+	}
+	if err := json.Unmarshal(duplicate.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode duplicate: %v", err)
+	}
+	if payload.Error != "conflict" || payload.Message != "project with this id already exists" {
+		t.Fatalf("unexpected duplicate payload: %+v", payload)
+	}
+	if len(payload.Current) != 0 {
+		t.Fatalf("duplicate response must not include current: %s", payload.Current)
+	}
 }
 
 func TestProjectSchemaVersion(t *testing.T) {
@@ -591,7 +406,3 @@ func TestProjectOwnership(t *testing.T) {
 		t.Fatalf("bob total = %d, want 0", payload.Total)
 	}
 }
-
-var (
-	_ Store = (*fakeStore)(nil)
-)

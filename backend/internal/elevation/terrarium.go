@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sewaustav/f1trackbuilder/backend/internal/store"
+	"github.com/sewaustav/f1trackbuilder/backend/internal/repository"
 )
 
 const (
@@ -27,19 +27,24 @@ type Point struct {
 type Provider struct {
 	client   *http.Client
 	tileURL  string
-	store    *store.Store
+	cache    repository.ElevationCacheRepository
 	cacheTTL time.Duration
 	name     string
 }
 
-func NewProvider(name, tileURL string, timeout time.Duration, st *store.Store, cacheTTL time.Duration) *Provider {
+func NewProvider(
+	name, tileURL string,
+	timeout time.Duration,
+	cache repository.ElevationCacheRepository,
+	cacheTTL time.Duration,
+) *Provider {
 	if name == "" {
 		name = "terrarium"
 	}
 	return &Provider{
 		client:   &http.Client{Timeout: timeout},
 		tileURL:  tileURL,
-		store:    st,
+		cache:    cache,
 		cacheTTL: cacheTTL,
 		name:     name,
 	}
@@ -74,7 +79,7 @@ func (p *Provider) Elevations(ctx context.Context, points []Point) ([]float64, i
 		keys = append(keys, k)
 	}
 
-	cached, err := p.store.GetTiles(ctx, keys)
+	cached, err := p.cache.GetTiles(ctx, keys)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read elevation cache: %w", err)
 	}
@@ -115,7 +120,7 @@ func (p *Provider) Elevations(ctx context.Context, points []Point) ([]float64, i
 	}
 
 	if len(newTiles) > 0 {
-		if err := p.store.PutTiles(ctx, p.name, newTiles); err != nil {
+		if err := p.cache.PutTiles(ctx, p.name, newTiles); err != nil {
 			// Cache write is best-effort: still return computed elevations.
 			_ = err
 		}

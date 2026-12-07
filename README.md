@@ -40,7 +40,7 @@
 |---|---|
 | Фронт | React + Vite + TypeScript, MapLibre GL JS, Zustand, собственные SVG-графики профилей |
 | Расчёты | чистые TS-модули `src/geometry`, `src/analysis` (профиль, кривизна, racing line, скорость); при нужде — Web Worker |
-| Бэк | Go, Gin, PostgreSQL (pgx), JWT позже |
+| Бэк | Go, Gin, PostgreSQL (pgx), opaque-сессии + OAuth2 |
 | Инфра | Podman + `podman compose`, отдельный multi-stage `Dockerfile` для бэка и фронта |
 | Хранение | PostgreSQL JSONB для проектов, таблица кэша высот |
 
@@ -65,10 +65,13 @@
 ├── backend/
 │   ├── Dockerfile      # dev + production (multi-stage, Go)
 │   ├── cmd/api/            # точка входа Gin API
+│   ├── internal/server/    # сборка HTTP-сервера
+│   ├── internal/transport/ # HTTP-транспорт (Gin)
+│   ├── internal/service/   # бизнес-логика (auth, projects, elevation)
+│   ├── internal/repository/# интерфейсы + postgres/memory реализации
+│   ├── internal/postgres/  # подключение к БД и миграции
 │   ├── internal/config/    # env → Config
-│   ├── internal/handler/   # HTTP-хендлеры
-│   ├── internal/store/     # pgx + миграции
-│   └── internal/elevation/ # Terrarium DEM + кэш
+│   └── internal/elevation/ # Terrarium DEM + декодер
 └── frontend/
     ├── Dockerfile      # dev (Vite) + production (Vite build → nginx)
     ├── src/map/            # MapLibre, стиль, слои, fit

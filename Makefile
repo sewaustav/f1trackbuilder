@@ -14,7 +14,7 @@ help:
 	@echo "  make release-up      - prebuilt-образы из GHCR (compose.release.yaml)"
 	@echo "  make release-down    - остановить release-стек"
 	@echo "  make check           - gofmt, vet, Go-тесты, typecheck, Vitest"
-	@echo "  make test-integration - Go-тест store (нужен TEST_DATABASE_URL)"
+	@echo "  make test-integration - интеграционный тест PostgreSQL (нужен TEST_DATABASE_URL)"
 	@echo "  make build           - собрать production-образы локально"
 	@echo "  make bundle          - архив с release-compose и документацией"
 	@echo "  make down            - остановить весь dev-стек"
@@ -71,7 +71,7 @@ check: check-backend check-frontend
 
 test-integration:
 	@test -n "$$TEST_DATABASE_URL" || (echo "Нужен TEST_DATABASE_URL, например postgres://f1tb:change-me@localhost:55432/f1trackbuilder?sslmode=disable" && exit 1)
-	@cd backend && go test ./internal/store -run TestAuthAndProjectsIntegration -v
+	@cd backend && go test ./internal/repository/postgres -run TestAuthAndProjectsIntegration -v
 
 build:
 	$(CONTAINER) build -f backend/Dockerfile --target production -t f1trackbuilder-backend:$(VERSION) ./backend

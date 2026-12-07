@@ -10,11 +10,13 @@
 └── API client               — проекты, высоты
 
 Go (Gin)
-├── config     — чтение env, auth/OAuth-настройки
-├── auth       — bcrypt, opaque-сессии, OAuth2-провайдеры
-├── handlers   — HTTP-слой (health, auth, projects, elevation)
-├── store      — PostgreSQL (pgx), пользователи, сессии, проекты, события
-└── elevation  — запрос DEM-тайлов, декодирование, кэш
+├── server         — сборка зависимостей и lifecycle HTTP-сервера
+├── transport/httpapi — HTTP-слой: DTO, headers, status codes
+├── service        — auth, projects, elevation: use-case’ы и правила
+├── repository     — интерфейсы хранения; postgres/ и memory/
+├── postgres       — подключение к БД и миграции (не репозиторий)
+├── auth           — bcrypt, opaque-токены, OAuth2-провайдеры
+└── elevation      — DEM-клиент и декодер (внешний провайдер)
 
 PostgreSQL 16
 ├── users / user_identities / sessions
@@ -149,7 +151,7 @@ CREATE TABLE elevation_cache (
 );
 ```
 
-Миграции встроены в бинарник (`backend/internal/store/migrations/*.sql`) и применяются последовательно с записью в `schema_migrations`.
+Миграции встроены в бинарник (`backend/internal/postgres/migrations/*.sql`) и применяются последовательно с записью в `schema_migrations`.
 
 ## 5. Фронт: модули
 
@@ -167,12 +169,19 @@ CREATE TABLE elevation_cache (
 
 ## 6. Бэк: слои
 
-- `cmd/api/main.go` — точка входа, запуск HTTP-сервера, graceful shutdown, сборка OAuth-реестра.
+- `cmd/api/main.go` — минимальный bootstrap: config, подключение к БД, миграции, `server.New`, graceful shutdown.
 - `internal/config` — env → struct, проверка обязательных переменных.
-- `internal/auth` — bcrypt, opaque-сессии, state для OAuth, провайдеры Google/GitHub и интерфейс профиля.
-- `internal/handler` — Gin-хендлеры, DTO, коды ответов, `If-Match`/ETag, лимит тела запроса. HTTP-слой зависит от интерфейсов `Store` и `ElevationProvider`, поэтому тестируется без живой БД.
-- `internal/store` — pgx-пул, SQL, миграции, владение/участники, оптимистичные ревизии, OAuth-идентичности.
-- `internal/elevation` — HTTP-клиент DEM, декодер Terrarium, кэш в БД.
+- `internal/server` — собирает репозитории, сервисы, OAuth-реестр и `http.Server`; наружу отдаёт `ListenAndServe`/`Shutdown`.
+- `internal/transport/httpapi` — Gin-хендлеры, DTO, cookies, `If-Match`/ETag, лимит тела и маппинг доменных ошибок в HTTP. Не знает SQL и не вызывает репозитории.
+- `internal/service/{auth,project,elevation}` — бизнес-логика: регистрация/логин/OAuth-linking, ревизии и права, лимиты батча высот. Возвращают типизированные `apperrors`.
+- `internal/repository` — интерфейсы `Store`, `ProjectRepository`, `UserRepository`, `SessionRepository`, `ElevationCacheRepository`.
+- `internal/repository/postgres` — SQL-реализация, `DB.WithTx(ctx, func(repository.Repos) error)` для транзакционных сценариев.
+- `internal/repository/memory` — in-memory реализация для быстрых тестов сервисов и транспорта.
+- `internal/postgres` — `Connect` и `Migrate`; не содержит бизнес-логики и не создаётся внутри репозитория.
+- `internal/auth` — bcrypt, opaque-токены, state для OAuth, провайдеры Google/GitHub.
+- `internal/elevation` — HTTP-клиент DEM, декодер Terrarium; кэш получает через `ElevationCacheRepository`.
+
+Правило зависимостей: `transport → service → repository`; `postgres` и `server` — инфраструктура сборки. Транспорт не импортирует `repository/postgres`.
 
 ## 7. Инфраструктура
 
@@ -186,7 +195,7 @@ CREATE TABLE elevation_cache (
 ## 8. CI/CD и поставка
 
 - `.github/workflows/ci.yml`: `gofmt`, `go vet`, Go-тесты, typecheck, Vitest, production build, Docker-сборки, проверка `compose.release.yaml`.
-- Go-тесты store запускаются с сервисным PostgreSQL через `TEST_DATABASE_URL`; handler-тесты используют fake `ProjectStore`.
+- Интеграционные тесты репозитория запускаются с сервисным PostgreSQL через `TEST_DATABASE_URL`; тесты транспорта и сервисов используют `repository/memory`.
 - `.github/workflows/release.yml` на тег `v*` публикует multi-arch образы в GHCR и формирует GitHub Release.
 - В релиз входят: compose-архив, собранный frontend `dist`, бинарники бэкенда для `linux/amd64` и `linux/arm64`.
 - `docs/RELEASE.md` описывает запуск, версионирование и ограничения `VITE_API_BASE_URL`.

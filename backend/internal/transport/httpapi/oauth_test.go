@@ -1,4 +1,4 @@
-package handler
+package httpapi
 
 import (
 	"context"
@@ -10,10 +10,13 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/sewaustav/f1trackbuilder/backend/internal/auth"
+	"github.com/sewaustav/f1trackbuilder/backend/internal/repository/memory"
+	authsvc "github.com/sewaustav/f1trackbuilder/backend/internal/service/auth"
+	projectsvc "github.com/sewaustav/f1trackbuilder/backend/internal/service/project"
 )
 
 func oauthTestHandler() *Handler {
-	fake := newFakeStore()
+	store := memory.New()
 	provider := auth.OAuthProvider{
 		Name: "test",
 		OAuth: &oauth2.Config{
@@ -28,12 +31,15 @@ func oauthTestHandler() *Handler {
 			return auth.OAuthProfile{Subject: "1", Email: "oauth@example.com"}, nil
 		},
 	}
-	return New(fake, nil, Options{
+	authService := authsvc.New(store, authsvc.Config{
 		SessionTTL:        time.Hour,
 		BcryptCost:        4,
 		AllowRegistration: true,
 		OAuth:             auth.NewOAuthRegistry([]auth.OAuthProvider{provider}),
-		FrontendURL:       "http://localhost:5173",
+	})
+	return New(authService, projectsvc.New(store), testElevation{}, Options{
+		FrontendURL: "http://localhost:5173",
+		HealthCheck: store.Ping,
 	})
 }
 
@@ -46,7 +52,7 @@ func TestOAuthProvidersEndpoint(t *testing.T) {
 	var payload struct {
 		Providers []string `json:"providers"`
 	}
-	if err := decodeJSON(rec.Body.Bytes(), &payload); err != nil {
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if len(payload.Providers) != 1 || payload.Providers[0] != "test" {
@@ -96,8 +102,4 @@ func TestOAuthCallbackRejectsMissingState(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
 	}
-}
-
-func decodeJSON(data []byte, dst any) error {
-	return json.Unmarshal(data, dst)
 }
