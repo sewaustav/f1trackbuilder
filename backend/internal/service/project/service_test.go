@@ -132,3 +132,57 @@ func TestServiceConcurrencyAndPolicy(t *testing.T) {
 		t.Fatalf("get after delete error = %v, want ErrNotFound", err)
 	}
 }
+
+func TestServiceSaveAcceptsTracksideBarriersAndRejectsInvalid(t *testing.T) {
+	ctx := context.Background()
+	service, actorID := newTestService(t)
+	projectID := uuid.New()
+
+	created, err := service.Create(ctx, actorID, projectID, "Infrastructure",
+		json.RawMessage(`{"schemaVersion":1,"points":[]}`))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	valid := json.RawMessage(`{
+		"schemaVersion":1,
+		"points":[],
+		"barriers":[{"id":"barrier-1","type":"wall","s":12.5}],
+		"trackside":[{"id":"stand-1","kind":"stand","s":40,"capacity":3000}]
+	}`)
+	updated, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Infrastructure",
+		Data:             valid,
+		ExpectedRevision: &created.Project.Revision,
+	})
+	if err != nil {
+		t.Fatalf("save with barriers and trackside: %v", err)
+	}
+	if updated.Project.Revision != created.Project.Revision+1 {
+		t.Fatalf("revision = %d, want %d", updated.Project.Revision, created.Project.Revision+1)
+	}
+
+	badBarrier := json.RawMessage(`{"schemaVersion":1,"barriers":[{"id":"barrier-1","type":"mystery","s":1}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Bad barrier",
+		Data:             badBarrier,
+		ExpectedRevision: &updated.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("invalid barrier error = %v, want ErrValidation", err)
+	}
+
+	badTrackside := json.RawMessage(`{"schemaVersion":1,"trackside":[{"id":"post-1","kind":""}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Bad trackside",
+		Data:             badTrackside,
+		ExpectedRevision: &updated.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("invalid trackside error = %v, want ErrValidation", err)
+	}
+}

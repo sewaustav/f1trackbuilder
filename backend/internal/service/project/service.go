@@ -307,9 +307,52 @@ func normalizePayload(name string, data json.RawMessage) (normalizedPayload, err
 		)
 	}
 
+	if err := validateEditorSections(data); err != nil {
+		return normalizedPayload{}, err
+	}
+
 	return normalizedPayload{
 		name:          name,
 		data:          data,
 		schemaVersion: schemaVersion,
 	}, nil
+}
+
+var validBarrierTypes = map[string]bool{
+	"wall": true,
+	"tire": true,
+	"tp":   true,
+}
+
+// validateEditorSections accepts the optional editor-content sections that the
+// backend stores inside the project payload (the GeoJSON container saved as
+// f1tb.project): design-time barriers and trackside infrastructure placed
+// around the track. Sections are additive and optional; schemaVersion stays
+// untouched because unknown optional keys do not break existing clients.
+func validateEditorSections(data json.RawMessage) error {
+	var editor struct {
+		Barriers  []model.Barrier         `json:"barriers"`
+		Trackside []model.TracksideObject `json:"trackside"`
+	}
+	if err := json.Unmarshal(data, &editor); err != nil {
+		return apperrors.New(apperrors.ErrValidation, "invalid_project", "data must be a JSON object")
+	}
+
+	for i := range editor.Barriers {
+		barrier := &editor.Barriers[i]
+		if barrier.ID == "" || barrier.Type == "" || !validBarrierTypes[barrier.Type] || barrier.S < 0 {
+			return apperrors.New(
+				apperrors.ErrValidation, "invalid_barrier", "invalid barrier entry",
+			)
+		}
+	}
+	for i := range editor.Trackside {
+		object := &editor.Trackside[i]
+		if object.ID == "" || object.Kind == "" {
+			return apperrors.New(
+				apperrors.ErrValidation, "invalid_trackside", "invalid trackside object",
+			)
+		}
+	}
+	return nil
 }

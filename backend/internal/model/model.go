@@ -50,6 +50,29 @@ type ProjectSummary struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
+// Barrier is a design-time placement of a trackside barrier inside the
+// project editor payload (the GeoJSON container stored as f1tb.project).
+// Type is one of: "wall" (concrete wall), "tire" (tyres) and "tp" (temporary
+// barrier).
+type Barrier struct {
+	ID   string  `json:"id"`
+	Type string  `json:"type"`
+	S    float64 `json:"s"`
+}
+
+// TracksideObject covers infrastructure placed around the track: stands,
+// marshal posts, building boxes and mix zones. New kinds are added additively;
+// position and capacity fields stay optional because their meaning depends on
+// the kind.
+type TracksideObject struct {
+	ID       string  `json:"id"`
+	Kind     string  `json:"kind"`
+	S        float64 `json:"s,omitempty"`
+	Lat      float64 `json:"lat,omitempty"`
+	Lon      float64 `json:"lon,omitempty"`
+	Capacity int     `json:"capacity,omitempty"`
+}
+
 const (
 	RoleOwner  = "owner"
 	RoleEditor = "editor"
