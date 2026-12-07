@@ -82,16 +82,18 @@ jobs:
       - name: Backend image
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: infra/Containerfile
+          context: ./backend
+          file: ./backend/Dockerfile
+          target: production
           push: false
           build-args: |
             VERSION=ci
       - name: Frontend image
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: frontend/Dockerfile
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          target: production
           push: false
           build-args: |
             VITE_API_BASE_URL=http://localhost:8080

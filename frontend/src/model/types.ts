@@ -314,6 +314,8 @@ export interface CarParams {
 
 export interface TrackProject {
   id: string;
+  /** Payload version for migrations. Bump together with a migration. */
+  schemaVersion: 1;
   name: string;
   closed: boolean;
   points: TrackPoint[];

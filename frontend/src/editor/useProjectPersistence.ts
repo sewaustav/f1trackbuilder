@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 
 import { useUiStore } from "../app/uiStore";
+import { focusProject } from "../map/mapRef";
 import {
   clearCurrentProject,
   loadCurrentProject,
@@ -11,9 +12,12 @@ import { selectTrackProject, useProjectStore } from "./store";
 const SAVE_DEBOUNCE_MS = 450;
 
 /**
- * Restores the last local project once and keeps a debounced autosave in
+ * Restores the last local project once and keeps a debounced backup in
  * localStorage. Terrain samples are intentionally not persisted: the sampler
  * re-requests them when the map is available.
+ *
+ * This hook also marks the project dirty. Loading or resetting replaces the
+ * project id, so those transitions are excluded.
  */
 export function useProjectPersistence() {
   useEffect(() => {
@@ -21,10 +25,11 @@ export function useProjectPersistence() {
     if (initial.points.length === 0) {
       const saved = loadCurrentProject();
       if (saved) {
-        initial.loadProject(saved);
+        initial.loadProject(saved.project, { revision: saved.revision });
+        focusProject(saved.project.points, saved.project.view);
         useUiStore
           .getState()
-          .showNotice(`Восстановлена локальная трасса «${saved.name}»`);
+          .showNotice(`Восстановлена локальная трасса «${saved.project.name}»`);
       }
     }
 
@@ -44,11 +49,15 @@ export function useProjectPersistence() {
         state.lineSettings !== previous.lineSettings;
       if (!changed) return;
 
+      // A project switch (load/reset/import) is not a user edit.
+      if (state.projectID !== previous.projectID) return;
+      if (!state.dirty) useProjectStore.getState().markDirty();
+
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         const current = useProjectStore.getState();
         if (current.points.length >= 2) {
-          saveCurrentProject(selectTrackProject(current));
+          saveCurrentProject(selectTrackProject(current), current.revision);
         } else {
           clearCurrentProject();
         }

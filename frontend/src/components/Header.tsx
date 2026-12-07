@@ -1,18 +1,29 @@
 import { useEffect, useState } from "react";
 
 import { API_BASE, getHealth } from "../api/client";
-import { useProjectStore } from "../editor/store";
+import { selectTrackProject, useProjectStore } from "../editor/store";
 import { useUiStore, type BaseLayer } from "../app/uiStore";
 import { analyzeTrack } from "../analysis/analyze";
 import { EXPORT_FORMATS, exportTrack, type ExportFormat } from "../export";
-import type { TrackProject } from "../model/types";
+import { requestNewProject } from "../editor/useUnsavedGuard";
+import { AccountMenu } from "./AccountMenu";
 
 type Health = "checking" | "ok" | "down";
+
+const SYNC_LABELS: Record<string, string> = {
+  local: "Локально",
+  dirty: "Не сохранено",
+  syncing: "Синхронизация…",
+  synced: "Сохранено",
+  offline: "Офлайн",
+  conflict: "Конфликт",
+};
 
 export function Header() {
   const name = useProjectStore((s) => s.name);
   const setName = useProjectStore((s) => s.setName);
-  const reset = useProjectStore((s) => s.reset);
+  const syncStatus = useProjectStore((s) => s.syncStatus);
+  const dirty = useProjectStore((s) => s.dirty);
   const baseLayer = useUiStore((s) => s.baseLayer);
   const setBaseLayer = useUiStore((s) => s.setBaseLayer);
   const rightPanelOpen = useUiStore((s) => s.rightPanelOpen);
@@ -42,21 +53,7 @@ export function Header() {
         structures: state.structures,
         lineSettings: state.lineSettings,
       });
-      const project: TrackProject = {
-        id: "local",
-        name: state.name,
-        closed: state.closed,
-        points: state.points,
-        car: state.car,
-        startS: state.startS,
-        finishS: state.finishS,
-        kerbs: state.kerbs,
-        runoffs: state.runoffs,
-        structures: state.structures,
-        pitLane: state.pitLane,
-        lineSettings: state.lineSettings,
-        units: "metric",
-      };
+      const project = selectTrackProject(state);
       const text = exportTrack(exportFormat, { project, analysis });
       const blob = new Blob([text], { type: info?.mime ?? "application/octet-stream" });
       const url = URL.createObjectURL(blob);
@@ -153,6 +150,15 @@ export function Header() {
         {health === "ok" ? "API" : health === "checking" ? "…" : "offline"}
       </span>
 
+      <span
+        className={`sync-badge sync-${syncStatus}${dirty ? " sync-dirty" : ""}`}
+        title="Состояние сохранения проекта"
+      >
+        {SYNC_LABELS[syncStatus] ?? syncStatus}
+      </span>
+
+      <AccountMenu />
+
       <div className="export-controls" title="Экспорт трассы">
         <select
           value={exportFormat}
@@ -174,9 +180,7 @@ export function Header() {
       <button
         type="button"
         className="ghost-button"
-        onClick={() => {
-          if (window.confirm("Очистить трассу? Действие можно отменить через Ctrl+Z.")) reset();
-        }}
+        onClick={requestNewProject}
       >
         Новая
       </button>

@@ -18,6 +18,7 @@ import {
   type TrackStructure,
 } from "../model/types";
 import { closestInsert } from "../geometry/spline";
+import { getMapView } from "../map/mapRef";
 
 interface Snapshot {
   points: TrackPoint[];
@@ -29,6 +30,8 @@ interface Snapshot {
   structures: TrackStructure[];
   pitLane: PitLane;
 }
+
+export type SyncStatus = "local" | "dirty" | "syncing" | "synced" | "offline" | "conflict";
 
 interface ProjectStore {
   points: TrackPoint[];
@@ -44,6 +47,11 @@ interface ProjectStore {
   selectedRunoffId: string | null;
   selectedStructureId: string | null;
   name: string;
+  projectID: string;
+  revision: number | null;
+  dirty: boolean;
+  syncStatus: SyncStatus;
+  lastSavedAt: string | null;
   tool: Tool;
   selectedPointId: string | null;
   car: CarParams;
@@ -101,10 +109,31 @@ interface ProjectStore {
   undo: () => void;
   redo: () => void;
   reset: () => void;
-  loadProject: (project: TrackProject) => void;
+  loadProject: (
+    project: TrackProject,
+    meta?: {
+      revision?: number | null;
+      syncStatus?: SyncStatus;
+      lastSavedAt?: string | null;
+    },
+  ) => void;
+  setProjectMeta: (
+    meta: Partial<
+      Pick<ProjectStore, "projectID" | "revision" | "dirty" | "syncStatus" | "lastSavedAt">
+    >,
+  ) => void;
+  markDirty: () => void;
+  markSaved: (status?: SyncStatus) => void;
 }
 
 const HISTORY_LIMIT = 100;
+
+export function newProjectID(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `project-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
 
 function clonePitLane(pitLane: PitLane): PitLane {
   return {
@@ -160,6 +189,11 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   selectedRunoffId: null,
   selectedStructureId: null,
   name: "Новая трасса",
+  projectID: newProjectID(),
+  revision: null,
+  dirty: false,
+  syncStatus: "local",
+  lastSavedAt: null,
   tool: "draw",
   selectedPointId: null,
   car: { ...DEFAULT_CAR },
@@ -173,6 +207,18 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
 
   setTool: (tool) => set({ tool }),
   setName: (name) => set({ name }),
+  setProjectMeta: (meta) => set(meta),
+  markDirty: () =>
+    set((state) => ({
+      dirty: true,
+      syncStatus: state.syncStatus === "conflict" ? "conflict" : "dirty",
+    })),
+  markSaved: (status = "local") =>
+    set({
+      dirty: false,
+      syncStatus: status,
+      lastSavedAt: new Date().toISOString(),
+    }),
   updateCar: (patch) => set((state) => ({ car: { ...state.car, ...patch } })),
   requestTerrain: () =>
     set((state) => ({
@@ -530,6 +576,12 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       selectedRunoffId: null,
       selectedStructureId: null,
       selectedPointId: null,
+      name: "Новая трасса",
+      projectID: newProjectID(),
+      revision: null,
+      dirty: false,
+      syncStatus: "local",
+      lastSavedAt: null,
       history: [],
       future: [],
       tool: "draw",
@@ -541,9 +593,15 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       terrainNonce: 0,
     }),
 
-  loadProject: (project) =>
+  loadProject: (project, meta) =>
     set((state) => ({
       name: project.name,
+      projectID: project.id,
+      revision: meta?.revision ?? null,
+      dirty: false,
+      syncStatus:
+        meta?.syncStatus ?? (meta?.revision != null ? "synced" : "local"),
+      lastSavedAt: meta?.lastSavedAt ?? null,
       points: project.points.map((point) => ({ ...point })),
       closed: project.closed,
       startS: project.closed ? (project.startS ?? null) : null,
@@ -573,7 +631,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
 
 export function selectTrackProject(state: ProjectStore): TrackProject {
   return {
-    id: "local",
+    id: state.projectID,
+    schemaVersion: 1,
     name: state.name,
     closed: state.closed,
     points: state.points,
@@ -586,6 +645,7 @@ export function selectTrackProject(state: ProjectStore): TrackProject {
     pitLane: state.pitLane,
     lineSettings: state.lineSettings,
     units: "metric",
+    view: getMapView(),
   };
 }
 

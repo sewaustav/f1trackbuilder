@@ -1,0 +1,134 @@
+package project
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/sewaustav/f1trackbuilder/backend/internal/apperrors"
+	"github.com/sewaustav/f1trackbuilder/backend/internal/model"
+	"github.com/sewaustav/f1trackbuilder/backend/internal/repository/memory"
+)
+
+func newTestService(t *testing.T) (*Service, uuid.UUID) {
+	t.Helper()
+	store := memory.New()
+	user, err := store.Repos().Users.CreateUser(context.Background(), "owner@example.com", "Owner")
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	return New(store), user.ID
+}
+
+func TestServiceCreateUpdateAndList(t *testing.T) {
+	ctx := context.Background()
+	service, actorID := newTestService(t)
+	projectID := uuid.New()
+	data := json.RawMessage(`{"schemaVersion":1,"closed":true,"points":[{},{}]}`)
+
+	created, err := service.Create(ctx, actorID, projectID, "  First circuit  ", data)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if !created.Created || created.Project.ID != projectID {
+		t.Fatalf("unexpected create result: %+v", created)
+	}
+	if created.Project.Name != "First circuit" || created.Project.Revision != 1 {
+		t.Fatalf("unexpected project: %+v", created.Project)
+	}
+
+	revision := 1
+	updated, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Updated",
+		Data:             json.RawMessage(`{"schemaVersion":1,"points":[]}`),
+		ExpectedRevision: &revision,
+	})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if updated.Created || updated.Project.Revision != 2 {
+		t.Fatalf("unexpected update result: %+v", updated)
+	}
+
+	list, err := service.List(ctx, actorID, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if list.Total != 1 || len(list.Projects) != 1 {
+		t.Fatalf("unexpected list: %+v", list)
+	}
+	if list.Projects[0].Points != 0 || list.Projects[0].Revision != 2 {
+		t.Fatalf("unexpected summary: %+v", list.Projects[0])
+	}
+}
+
+func TestServiceConcurrencyAndPolicy(t *testing.T) {
+	ctx := context.Background()
+	service, actorID := newTestService(t)
+	projectID := uuid.New()
+
+	created, err := service.Create(ctx, actorID, projectID, "Circuit",
+		json.RawMessage(`{"schemaVersion":1,"points":[]}`))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	if _, err := service.Create(ctx, actorID, projectID, "Duplicate",
+		json.RawMessage(`{"points":[]}`)); !errors.Is(err, apperrors.ErrConflict) {
+		t.Fatalf("duplicate create error = %v, want ErrConflict", err)
+	}
+
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:   actorID,
+		ProjectID: projectID,
+		Name:      "No condition",
+		Data:      json.RawMessage(`{"points":[]}`),
+	}); !errors.Is(err, apperrors.ErrPrecondition) {
+		t.Fatalf("missing If-Match error = %v, want ErrPrecondition", err)
+	}
+
+	stale := created.Project.Revision - 1
+	_, err = service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Stale",
+		Data:             json.RawMessage(`{"points":[]}`),
+		ExpectedRevision: &stale,
+	})
+	if !errors.Is(err, apperrors.ErrConflict) {
+		t.Fatalf("stale update error = %v, want ErrConflict", err)
+	}
+	var appErr *apperrors.Error
+	if !errors.As(err, &appErr) {
+		t.Fatalf("error is not apperrors.Error: %T", err)
+	}
+	current, ok := appErr.Details.(model.Project)
+	if !ok || current.Revision != created.Project.Revision {
+		t.Fatalf("conflict details = %#v", appErr.Details)
+	}
+
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Bad schema",
+		Data:             json.RawMessage(`{"schemaVersion":99}`),
+		ExpectedRevision: &created.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("schema validation error = %v, want ErrValidation", err)
+	}
+
+	if err := service.Delete(ctx, actorID, projectID, created.Project.Revision-1); !errors.Is(err, apperrors.ErrConflict) {
+		t.Fatalf("stale delete error = %v, want ErrConflict", err)
+	}
+	if err := service.Delete(ctx, actorID, projectID, created.Project.Revision); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := service.Get(ctx, actorID, projectID); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("get after delete error = %v, want ErrNotFound", err)
+	}
+}

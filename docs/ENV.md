@@ -25,6 +25,15 @@ cp .env.example .env
 | `POSTGRES_PASSWORD` | `change-me` | Пароль БД (обязательно поменять вне локалки) |
 | `DATABASE_URL` | собирается из значений выше | Полный DSN для бэка |
 | `CORS_ORIGINS` | `http://localhost:5173` | Разрешённые origin'ы, через запятую |
+| `AUTH_ACCESS_TTL_MINUTES` | `60` | Время жизни access-токена (1 час) |
+| `AUTH_REFRESH_TTL_HOURS` | `720` | Время жизни refresh-сессии (30 дней); продлевается при обновлении |
+| `AUTH_SESSION_TTL_HOURS` | `720` | Устаревшее имя refresh-TTL; используется, только если `AUTH_REFRESH_TTL_HOURS` пуст |
+| `AUTH_BCRYPT_COST` | `12` | Стоимость bcrypt (4–15); в тестах используется 4 |
+| `AUTH_ALLOW_REGISTRATION` | `true` | Разрешить самостоятельную регистрацию |
+| `OAUTH_FRONTEND_URL` | первый `CORS_ORIGINS` | Куда редиректить после OAuth (`/#oauth_refresh_token=...`) |
+| `OAUTH_REDIRECT_BASE_URL` | `http://localhost:8080` | Публичный базовый URL API для callback-URL провайдеров |
+| `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | пусто | Включают Google OAuth, если заданы оба |
+| `OAUTH_GITHUB_CLIENT_ID` / `OAUTH_GITHUB_CLIENT_SECRET` | пусто | Включают GitHub OAuth, если заданы оба |
 | `VITE_API_BASE_URL` | `http://localhost:8080` | Базовый URL API для фронта (вшивается в production-сборку) |
 | `VITE_SATELLITE_TILES_URL` | Esri World Imagery | Тайлы спутника |
 | `F1TB_VERSION` | `latest` | Тег GHCR-образов для `compose.release.yaml` |
@@ -47,8 +56,24 @@ make infra-up
 Всё приложение в контейнерах (dev-режим, исходники монтируются в контейнер):
 
 ```bash
-make app-up
+make app-up            # или: podman compose up -d --build
 ```
+
+Отдельные сервисы:
+
+```bash
+make backend-up        # postgres + backend
+make frontend-up       # только frontend (--no-deps)
+```
+
+Напрямую через Compose:
+
+```bash
+podman compose up -d --build postgres backend
+podman compose up -d --no-deps frontend
+```
+
+У каждого сервиса свой `Dockerfile`: `backend/Dockerfile` и `frontend/Dockerfile`. В dev-режиме используются стадии `dev`, в релизе — `--target production`.
 
 Production-подобный запуск готовых GHCR-образов:
 
@@ -111,3 +136,4 @@ cd frontend && npm test
 - При смене портов синхронизируй `CORS_ORIGINS` и `VITE_API_BASE_URL`.
 - `VITE_API_BASE_URL` в production-образе вшивается на этапе сборки. Для удалённого сервера пересобери frontend-образ с нужным build-arg или задай repository variable `VITE_API_BASE_URL` в GitHub Actions.
 - `ELEVATION_TILE_URL` по умолчанию указывает на публичный Terrarium; для production лучше зеркалировать тайлы/использовать свой провайдер.
+- OAuth-callback должен быть доступен снаружи по HTTPS. Укажи `OAUTH_REDIRECT_BASE_URL` и зарегистрируй в провайдере точный URL `.../api/v1/auth/oauth/{google|github}/callback`. В production state-cookie выставляется с `Secure`.
