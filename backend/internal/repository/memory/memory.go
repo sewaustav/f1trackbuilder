@@ -18,8 +18,10 @@ import (
 )
 
 type session struct {
-	userID    uuid.UUID
-	expiresAt time.Time
+	userID           uuid.UUID
+	accessTokenHash  string
+	refreshExpiresAt time.Time
+	accessExpiresAt  time.Time
 }
 
 type Store struct {
@@ -27,7 +29,8 @@ type Store struct {
 	users       map[uuid.UUID]model.User
 	credentials map[string]model.Credential
 	identities  map[string]uuid.UUID
-	sessions    map[string]session
+	sessions    map[string]session // refresh token hash -> session
+	accessIndex map[string]string  // access token hash -> refresh token hash
 	projects    map[uuid.UUID]model.Project
 	members     map[uuid.UUID]map[uuid.UUID]string
 	events      []string
@@ -39,6 +42,7 @@ func New() *Store {
 		credentials: make(map[string]model.Credential),
 		identities:  make(map[string]uuid.UUID),
 		sessions:    make(map[string]session),
+		accessIndex: make(map[string]string),
 		projects:    make(map[uuid.UUID]model.Project),
 		members:     make(map[uuid.UUID]map[uuid.UUID]string),
 	}
@@ -303,21 +307,34 @@ func (s *Store) CreateIdentity(
 
 func (s *Store) CreateSession(
 	_ context.Context,
-	tokenHash string,
+	refreshTokenHash, accessTokenHash string,
 	userID uuid.UUID,
-	expiresAt time.Time,
+	refreshExpiresAt, accessExpiresAt time.Time,
 ) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions[tokenHash] = session{userID: userID, expiresAt: expiresAt}
+	s.sessions[refreshTokenHash] = session{
+		userID:           userID,
+		accessTokenHash:  accessTokenHash,
+		refreshExpiresAt: refreshExpiresAt,
+		accessExpiresAt:  accessExpiresAt,
+	}
+	s.accessIndex[accessTokenHash] = refreshTokenHash
 	return nil
 }
 
-func (s *Store) GetSessionUser(_ context.Context, tokenHash string) (model.User, error) {
+func (s *Store) GetSessionUserByAccessToken(
+	_ context.Context,
+	accessTokenHash string,
+) (model.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, exists := s.sessions[tokenHash]
-	if !exists || sess.expiresAt.Before(time.Now()) {
+	refreshTokenHash, exists := s.accessIndex[accessTokenHash]
+	if !exists {
+		return model.User{}, apperrors.ErrNotFound
+	}
+	sess, exists := s.sessions[refreshTokenHash]
+	if !exists || !sess.accessExpiresAt.After(time.Now()) {
 		return model.User{}, apperrors.ErrNotFound
 	}
 	user, exists := s.users[sess.userID]
@@ -329,14 +346,66 @@ func (s *Store) GetSessionUser(_ context.Context, tokenHash string) (model.User,
 
 func (s *Store) TouchSession(context.Context, string) error { return nil }
 
-func (s *Store) DeleteSession(_ context.Context, tokenHash string) error {
+func (s *Store) RotateAccessToken(
+	_ context.Context,
+	refreshTokenHash, accessTokenHash string,
+	refreshExpiresAt, accessExpiresAt time.Time,
+) (model.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.sessions, tokenHash)
+	sess, exists := s.sessions[refreshTokenHash]
+	if !exists || !sess.refreshExpiresAt.After(time.Now()) {
+		return model.User{}, apperrors.ErrNotFound
+	}
+	user, exists := s.users[sess.userID]
+	if !exists {
+		return model.User{}, apperrors.ErrNotFound
+	}
+	delete(s.accessIndex, sess.accessTokenHash)
+	sess.accessTokenHash = accessTokenHash
+	sess.accessExpiresAt = accessExpiresAt
+	sess.refreshExpiresAt = refreshExpiresAt
+	s.sessions[refreshTokenHash] = sess
+	s.accessIndex[accessTokenHash] = refreshTokenHash
+	return user, nil
+}
+
+func (s *Store) DeleteSessionByAccessToken(_ context.Context, accessTokenHash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	refreshTokenHash, exists := s.accessIndex[accessTokenHash]
+	if !exists {
+		return nil
+	}
+	delete(s.accessIndex, accessTokenHash)
+	delete(s.sessions, refreshTokenHash)
 	return nil
 }
 
-func (s *Store) DeleteExpiredSessions(context.Context) error { return nil }
+func (s *Store) DeleteSessionByRefreshToken(_ context.Context, refreshTokenHash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, exists := s.sessions[refreshTokenHash]
+	if !exists {
+		return nil
+	}
+	delete(s.accessIndex, sess.accessTokenHash)
+	delete(s.sessions, refreshTokenHash)
+	return nil
+}
+
+func (s *Store) DeleteExpiredSessions(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for refreshTokenHash, sess := range s.sessions {
+		if !sess.refreshExpiresAt.After(now) {
+			delete(s.accessIndex, sess.accessTokenHash)
+			delete(s.sessions, refreshTokenHash)
+		}
+	}
+	return nil
+}
 
 func (s *Store) GetTiles(context.Context, []string) (map[string]repository.CachedTile, error) {
 	return map[string]repository.CachedTile{}, nil

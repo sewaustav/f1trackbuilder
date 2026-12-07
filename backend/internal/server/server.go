@@ -28,7 +28,8 @@ func New(cfg config.Config, repo repository.Store) *Server {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	authService := authsvc.New(repo, authsvc.Config{
-		SessionTTL:        cfg.Auth.SessionTTL,
+		AccessTTL:         cfg.Auth.AccessTTL,
+		RefreshTTL:        cfg.Auth.RefreshTTL,
 		BcryptCost:        cfg.Auth.BcryptCost,
 		AllowRegistration: cfg.Auth.AllowRegistration,
 		OAuth:             oauthRegistry(cfg.Auth.OAuth.Providers),

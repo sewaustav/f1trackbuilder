@@ -20,7 +20,10 @@ type Config struct {
 }
 
 type Auth struct {
-	SessionTTL        time.Duration
+	// AccessTTL is short-lived; clients exchange RefreshTTL tokens for a new
+	// access token. The refresh expiry slides forward on every refresh.
+	AccessTTL         time.Duration
+	RefreshTTL        time.Duration
 	BcryptCost        int
 	AllowRegistration bool
 	OAuth             OAuth
@@ -65,7 +68,8 @@ func Load() (Config, error) {
 			MaxBatchSize: envInt("ELEVATION_MAX_BATCH", 512),
 		},
 		Auth: Auth{
-			SessionTTL:        time.Duration(envInt("AUTH_SESSION_TTL_HOURS", 720)) * time.Hour,
+			AccessTTL:         time.Duration(envInt("AUTH_ACCESS_TTL_MINUTES", 60)) * time.Minute,
+			RefreshTTL:        refreshTTL(),
 			BcryptCost:        envInt("AUTH_BCRYPT_COST", 12),
 			AllowRegistration: envBool("AUTH_ALLOW_REGISTRATION", true),
 			OAuth: OAuth{
@@ -128,6 +132,17 @@ func envBool(key string, def bool) bool {
 		return def
 	}
 	return parsed
+}
+
+// refreshTTL accepts the new AUTH_REFRESH_TTL_HOURS name and falls back to the
+// previous AUTH_SESSION_TTL_HOURS for existing deployments.
+func refreshTTL() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("AUTH_REFRESH_TTL_HOURS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return time.Duration(n) * time.Hour
+		}
+	}
+	return time.Duration(envInt("AUTH_SESSION_TTL_HOURS", 720)) * time.Hour
 }
 
 func splitCSV(v string) []string {

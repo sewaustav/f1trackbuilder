@@ -77,10 +77,24 @@ type UserRepository interface {
 }
 
 type SessionRepository interface {
-	CreateSession(ctx context.Context, tokenHash string, userID uuid.UUID, expiresAt time.Time) error
-	GetSessionUser(ctx context.Context, tokenHash string) (model.User, error)
-	TouchSession(ctx context.Context, tokenHash string) error
-	DeleteSession(ctx context.Context, tokenHash string) error
+	CreateSession(
+		ctx context.Context,
+		refreshTokenHash, accessTokenHash string,
+		userID uuid.UUID,
+		refreshExpiresAt, accessExpiresAt time.Time,
+	) error
+	GetSessionUserByAccessToken(ctx context.Context, accessTokenHash string) (model.User, error)
+	TouchSession(ctx context.Context, accessTokenHash string) error
+	// RotateAccessToken replaces the access token of a refresh session and
+	// slides the refresh expiry. It returns ErrNotFound for an unknown or
+	// expired refresh token.
+	RotateAccessToken(
+		ctx context.Context,
+		refreshTokenHash, accessTokenHash string,
+		refreshExpiresAt, accessExpiresAt time.Time,
+	) (model.User, error)
+	DeleteSessionByAccessToken(ctx context.Context, accessTokenHash string) error
+	DeleteSessionByRefreshToken(ctx context.Context, refreshTokenHash string) error
 	DeleteExpiredSessions(ctx context.Context) error
 }
 

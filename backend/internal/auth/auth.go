@@ -1,4 +1,5 @@
-// Package auth contains credential hashing and opaque session-token helpers.
+// Package auth contains credential hashing and opaque access/refresh token
+// helpers.
 //
 // The intent is to keep identity providers pluggable: password auth uses
 // bcrypt, while OAuth2 providers can be added later behind the same user and
@@ -83,7 +84,7 @@ func VerifyPassword(hash, password string) error {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
 }
 
-// NewSessionToken creates an opaque bearer token and its storage hash.
+// NewSessionToken creates an opaque access/refresh token and its storage hash.
 func NewSessionToken() (token, tokenHash string, err error) {
 	buf := make([]byte, sessionTokenBytes)
 	if _, err := rand.Read(buf); err != nil {

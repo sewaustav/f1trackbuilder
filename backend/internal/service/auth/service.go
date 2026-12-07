@@ -18,7 +18,8 @@ import (
 const sessionCleanupInterval = 6 * time.Hour
 
 type Config struct {
-	SessionTTL        time.Duration
+	AccessTTL         time.Duration
+	RefreshTTL        time.Duration
 	BcryptCost        int
 	AllowRegistration bool
 	OAuth             *authpkg.OAuthRegistry
@@ -30,8 +31,11 @@ type Service struct {
 }
 
 func New(repo repository.Store, cfg Config) *Service {
-	if cfg.SessionTTL <= 0 {
-		cfg.SessionTTL = 30 * 24 * time.Hour
+	if cfg.AccessTTL <= 0 {
+		cfg.AccessTTL = time.Hour
+	}
+	if cfg.RefreshTTL <= 0 {
+		cfg.RefreshTTL = 30 * 24 * time.Hour
 	}
 	if cfg.OAuth == nil {
 		cfg.OAuth = authpkg.NewOAuthRegistry(nil)
@@ -39,10 +43,15 @@ func New(repo repository.Store, cfg Config) *Service {
 	return &Service{repo: repo, cfg: cfg}
 }
 
+// Session is the token pair returned by register, login, OAuth and refresh.
+// Only the access token is sent as a bearer credential; the refresh token is
+// exchanged for a new access token when the short-lived one expires.
 type Session struct {
-	Token     string     `json:"token"`
-	ExpiresAt time.Time  `json:"expiresAt"`
-	User      model.User `json:"user"`
+	AccessToken      string     `json:"accessToken"`
+	AccessExpiresAt  time.Time  `json:"accessExpiresAt"`
+	RefreshToken     string     `json:"refreshToken"`
+	RefreshExpiresAt time.Time  `json:"refreshExpiresAt"`
+	User             model.User `json:"user"`
 }
 
 func (s *Service) Register(
@@ -123,14 +132,78 @@ func (s *Service) Login(ctx context.Context, email, password string) (Session, e
 	return s.issueSession(ctx, credential.User)
 }
 
-func (s *Service) Logout(ctx context.Context, tokenHash string) error {
-	if err := s.repo.Repos().Sessions.DeleteSession(ctx, tokenHash); err != nil {
+// Refresh exchanges a valid refresh token for a new access token. The refresh
+// token itself stays stable and its expiry slides forward on every use, so an
+// active client is not signed out by the short access-token lifetime.
+func (s *Service) Refresh(ctx context.Context, refreshToken string) (Session, error) {
+	refreshToken = strings.TrimSpace(refreshToken)
+	if refreshToken == "" {
+		return Session{}, invalidRefreshToken()
+	}
+
+	accessToken, accessTokenHash, err := authpkg.NewSessionToken()
+	if err != nil {
+		return Session{}, apperrors.From(err, "session_failed", "failed to refresh session")
+	}
+
+	now := time.Now().UTC()
+	accessExpiresAt := now.Add(s.cfg.AccessTTL)
+	refreshExpiresAt := now.Add(s.cfg.RefreshTTL)
+
+	user, err := s.repo.Repos().Sessions.RotateAccessToken(
+		ctx,
+		authpkg.HashToken(refreshToken),
+		accessTokenHash,
+		refreshExpiresAt,
+		accessExpiresAt,
+	)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return Session{}, invalidRefreshToken()
+	}
+	if err != nil {
+		return Session{}, apperrors.From(err, "refresh_failed", "failed to refresh session")
+	}
+
+	return Session{
+		AccessToken:      accessToken,
+		AccessExpiresAt:  accessExpiresAt,
+		RefreshToken:     refreshToken,
+		RefreshExpiresAt: refreshExpiresAt,
+		User:             user,
+	}, nil
+}
+
+// LogoutByAccessToken removes the session that owns the given access token.
+// It is idempotent so signing out twice still returns success.
+func (s *Service) LogoutByAccessToken(ctx context.Context, accessToken string) error {
+	accessToken = strings.TrimSpace(accessToken)
+	if accessToken == "" {
+		return nil
+	}
+	if err := s.repo.Repos().Sessions.DeleteSessionByAccessToken(
+		ctx, authpkg.HashToken(accessToken),
+	); err != nil {
 		return apperrors.From(err, "logout_failed", "failed to sign out")
 	}
 	return nil
 }
 
-// Authenticate resolves an opaque bearer token to a user and its storage hash.
+// LogoutByRefreshToken removes the session without requiring a still-valid
+// access token, which matters when the browser has been idle for over an hour.
+func (s *Service) LogoutByRefreshToken(ctx context.Context, refreshToken string) error {
+	refreshToken = strings.TrimSpace(refreshToken)
+	if refreshToken == "" {
+		return nil
+	}
+	if err := s.repo.Repos().Sessions.DeleteSessionByRefreshToken(
+		ctx, authpkg.HashToken(refreshToken),
+	); err != nil {
+		return apperrors.From(err, "logout_failed", "failed to sign out")
+	}
+	return nil
+}
+
+// Authenticate resolves an opaque access token to a user and its storage hash.
 func (s *Service) Authenticate(ctx context.Context, token string) (model.User, string, error) {
 	if strings.TrimSpace(token) == "" {
 		return model.User{}, "", apperrors.New(
@@ -138,10 +211,10 @@ func (s *Service) Authenticate(ctx context.Context, token string) (model.User, s
 		)
 	}
 	tokenHash := authpkg.HashToken(token)
-	user, err := s.repo.Repos().Sessions.GetSessionUser(ctx, tokenHash)
+	user, err := s.repo.Repos().Sessions.GetSessionUserByAccessToken(ctx, tokenHash)
 	if errors.Is(err, apperrors.ErrNotFound) {
 		return model.User{}, "", apperrors.New(
-			apperrors.ErrUnauthorized, "unauthorized", "session is invalid or expired",
+			apperrors.ErrUnauthorized, "unauthorized", "access token is invalid or expired",
 		)
 	}
 	if err != nil {
@@ -308,17 +381,37 @@ func (s *Service) resolveOAuthUser(
 }
 
 func (s *Service) issueSession(ctx context.Context, user model.User) (Session, error) {
-	token, tokenHash, err := authpkg.NewSessionToken()
+	accessToken, accessTokenHash, err := authpkg.NewSessionToken()
 	if err != nil {
 		return Session{}, apperrors.From(err, "session_failed", "failed to create session")
 	}
-	expiresAt := time.Now().Add(s.cfg.SessionTTL)
+	refreshToken, refreshTokenHash, err := authpkg.NewSessionToken()
+	if err != nil {
+		return Session{}, apperrors.From(err, "session_failed", "failed to create session")
+	}
+
+	now := time.Now().UTC()
+	accessExpiresAt := now.Add(s.cfg.AccessTTL)
+	refreshExpiresAt := now.Add(s.cfg.RefreshTTL)
+
 	if err := s.repo.Repos().Sessions.CreateSession(
-		ctx, tokenHash, user.ID, expiresAt,
+		ctx,
+		refreshTokenHash,
+		accessTokenHash,
+		user.ID,
+		refreshExpiresAt,
+		accessExpiresAt,
 	); err != nil {
 		return Session{}, apperrors.From(err, "session_failed", "failed to create session")
 	}
-	return Session{Token: token, ExpiresAt: expiresAt, User: user}, nil
+
+	return Session{
+		AccessToken:      accessToken,
+		AccessExpiresAt:  accessExpiresAt,
+		RefreshToken:     refreshToken,
+		RefreshExpiresAt: refreshExpiresAt,
+		User:             user,
+	}, nil
 }
 
 func emailTaken() error {
@@ -328,6 +421,12 @@ func emailTaken() error {
 func invalidCredentials() error {
 	return apperrors.New(
 		apperrors.ErrUnauthorized, "invalid_credentials", "invalid email or password",
+	)
+}
+
+func invalidRefreshToken() error {
+	return apperrors.New(
+		apperrors.ErrUnauthorized, "invalid_refresh_token", "refresh token is invalid or expired",
 	)
 }
 

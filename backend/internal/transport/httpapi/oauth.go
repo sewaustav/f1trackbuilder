@@ -64,7 +64,7 @@ func (h *Handler) oauthCallback(c *gin.Context) {
 		c.JSON(http.StatusOK, session)
 		return
 	}
-	target := strings.TrimRight(h.frontend, "/") + "/#oauth_token=" + url.QueryEscape(session.Token)
+	target := strings.TrimRight(h.frontend, "/") + "/#oauth_refresh_token=" + url.QueryEscape(session.RefreshToken)
 	c.Redirect(http.StatusFound, target)
 }
 

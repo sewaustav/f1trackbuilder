@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestDatabaseURLFromPool(t *testing.T) {
 	t.Setenv("DATABASE_URL", "")
@@ -29,6 +32,9 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("BACKEND_PORT", "")
 	t.Setenv("ELEVATION_MAX_BATCH", "")
 	t.Setenv("ELEVATION_PROVIDER", "terrarium")
+	t.Setenv("AUTH_ACCESS_TTL_MINUTES", "")
+	t.Setenv("AUTH_REFRESH_TTL_HOURS", "")
+	t.Setenv("AUTH_SESSION_TTL_HOURS", "")
 
 	cfg, err := Load()
 	if err != nil {
@@ -42,5 +48,24 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.DatabaseURL != "postgres://custom" {
 		t.Fatalf("database url: got %q", cfg.DatabaseURL)
+	}
+	if cfg.Auth.AccessTTL != time.Hour {
+		t.Fatalf("access ttl: got %s", cfg.Auth.AccessTTL)
+	}
+	if cfg.Auth.RefreshTTL != 720*time.Hour {
+		t.Fatalf("refresh ttl: got %s", cfg.Auth.RefreshTTL)
+	}
+}
+
+func TestRefreshTTLFallsBackToLegacyName(t *testing.T) {
+	t.Setenv("AUTH_REFRESH_TTL_HOURS", "")
+	t.Setenv("AUTH_SESSION_TTL_HOURS", "48")
+	if got := refreshTTL(); got != 48*time.Hour {
+		t.Fatalf("refresh ttl: got %s", got)
+	}
+
+	t.Setenv("AUTH_REFRESH_TTL_HOURS", "12")
+	if got := refreshTTL(); got != 12*time.Hour {
+		t.Fatalf("refresh ttl override: got %s", got)
 	}
 }

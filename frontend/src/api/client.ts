@@ -2,14 +2,35 @@ import type { TrackProject } from "../model/types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8080").replace(/\/$/, "");
 
-let authToken: string | null = null;
+let accessToken: string | null = null;
+let refreshToken: string | null = null;
+let refreshInFlight: Promise<Session> | null = null;
+let sessionListener: ((session: Session | null) => void) | null = null;
 
-export function setAuthToken(token: string | null): void {
-  authToken = token;
+export interface AuthTokens {
+  accessToken: string | null;
+  refreshToken: string | null;
 }
 
-export function getAuthToken(): string | null {
-  return authToken;
+/**
+ * Access tokens live in memory; only the refresh token is persisted by the
+ * auth store. A page reload therefore performs one refresh request instead of
+ * keeping a long-lived bearer credential in localStorage.
+ */
+export function setAuthTokens(tokens: AuthTokens | null): void {
+  accessToken = tokens?.accessToken ?? null;
+  refreshToken = tokens?.refreshToken ?? null;
+}
+
+export function getRefreshToken(): string | null {
+  return refreshToken;
+}
+
+/** Lets the auth store react when a background refresh succeeds or expires. */
+export function setSessionListener(
+  listener: ((session: Session | null) => void) | null,
+): void {
+  sessionListener = listener;
 }
 
 export class ApiError extends Error {
@@ -34,7 +55,8 @@ export class ApiError extends Error {
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
-  token?: string | null;
+  auth?: boolean;
+  skipRefresh?: boolean;
   headers?: Record<string, string>;
   timeoutMs?: number;
 }
@@ -46,6 +68,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     options.timeoutMs ?? 15000,
   );
 
+  const useAuth = options.auth !== false;
   const headers: Record<string, string> = {
     Accept: "application/json",
     ...options.headers,
@@ -53,9 +76,8 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
-  const token = options.token !== undefined ? options.token : authToken;
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  if (useAuth && accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
   }
 
   try {
@@ -65,6 +87,13 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller.signal,
     });
+
+    // Access tokens are short-lived. Retry once with a fresh one; the retried
+    // request was rejected by auth middleware, so it is safe for POST too.
+    if (res.status === 401 && useAuth && !options.skipRefresh && refreshToken) {
+      await refreshSession();
+      return await request<T>(path, { ...options, skipRefresh: true });
+    }
 
     if (!res.ok) {
       let payload: unknown = null;
@@ -106,6 +135,47 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 }
 
+/**
+ * Exchanges the stored refresh token for a new access token. Concurrent 401s
+ * share one request so the rotated access token is not invalidated by itself.
+ */
+export function refreshSession(): Promise<Session> {
+  if (!refreshToken) {
+    return Promise.reject(new ApiError("Сессия истекла", 401, "unauthorized"));
+  }
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  const currentRefreshToken = refreshToken;
+  const pending = (async () => {
+    const session = await request<Session>("/api/v1/auth/refresh", {
+      method: "POST",
+      body: { refreshToken: currentRefreshToken },
+      auth: false,
+      skipRefresh: true,
+    });
+    accessToken = session.accessToken;
+    refreshToken = session.refreshToken;
+    sessionListener?.(session);
+    return session;
+  })().catch((error: unknown) => {
+    if (error instanceof ApiError && error.status === 401) {
+      accessToken = null;
+      refreshToken = null;
+      sessionListener?.(null);
+    }
+    throw error;
+  });
+
+  refreshInFlight = pending;
+  const clearInFlight = () => {
+    if (refreshInFlight === pending) refreshInFlight = null;
+  };
+  pending.then(clearInFlight, clearInFlight);
+  return pending;
+}
+
 function isServerProject(value: unknown): value is ServerProject {
   return (
     typeof value === "object" &&
@@ -124,8 +194,10 @@ export interface User {
 }
 
 export interface Session {
-  token: string;
-  expiresAt: string;
+  accessToken: string;
+  accessExpiresAt: string;
+  refreshToken: string;
+  refreshExpiresAt: string;
   user: User;
 }
 
@@ -167,7 +239,7 @@ export interface HealthResponse {
 }
 
 export function getHealth(): Promise<HealthResponse> {
-  return request<HealthResponse>("/api/v1/health", { token: null });
+  return request<HealthResponse>("/api/v1/health", { auth: false });
 }
 
 export interface ElevationPoint {
@@ -179,7 +251,7 @@ export async function getElevations(points: ElevationPoint[]): Promise<number[]>
   const data = await request<{ elevations: number[] }>("/api/v1/elevation/batch", {
     method: "POST",
     body: { points },
-    token: null,
+    auth: false,
   });
   return data.elevations;
 }
@@ -192,7 +264,7 @@ export function register(
   return request<Session>("/api/v1/auth/register", {
     method: "POST",
     body: { email, password, displayName: displayName ?? "" },
-    token: null,
+    auth: false,
   });
 }
 
@@ -200,12 +272,17 @@ export function login(email: string, password: string): Promise<Session> {
   return request<Session>("/api/v1/auth/login", {
     method: "POST",
     body: { email, password },
-    token: null,
+    auth: false,
   });
 }
 
-export function logout(): Promise<void> {
-  return request<void>("/api/v1/auth/logout", { method: "POST" });
+export function logout(refresh?: string | null): Promise<void> {
+  const token = refresh ?? null;
+  return request<void>("/api/v1/auth/logout", {
+    method: "POST",
+    body: token ? { refreshToken: token } : undefined,
+    auth: token === null,
+  });
 }
 
 export async function me(): Promise<User> {
@@ -218,7 +295,7 @@ export interface OAuthProviders {
 }
 
 export function getOAuthProviders(): Promise<OAuthProviders> {
-  return request<OAuthProviders>("/api/v1/auth/oauth/providers", { token: null });
+  return request<OAuthProviders>("/api/v1/auth/oauth/providers", { auth: false });
 }
 
 /** Full-page navigation target that starts the provider redirect flow. */

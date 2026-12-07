@@ -87,23 +87,47 @@ func TestAuthAndProjectsIntegration(t *testing.T) {
 		t.Fatalf("unexpected credential: %+v", credential)
 	}
 
-	tokenHash := fmt.Sprintf("session-%d", suffix)
+	refreshTokenHash := fmt.Sprintf("refresh-%d", suffix)
+	accessTokenHash := fmt.Sprintf("access-%d", suffix)
 	if err := repo.Repos().Sessions.CreateSession(
-		ctx, tokenHash, userID, time.Now().Add(time.Hour),
+		ctx,
+		refreshTokenHash,
+		accessTokenHash,
+		userID,
+		time.Now().Add(24*time.Hour),
+		time.Now().Add(time.Hour),
 	); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	sessionUser, err := repo.Repos().Sessions.GetSessionUser(ctx, tokenHash)
+	sessionUser, err := repo.Repos().Sessions.GetSessionUserByAccessToken(ctx, accessTokenHash)
 	if err != nil {
 		t.Fatalf("get session user: %v", err)
 	}
 	if sessionUser.ID != userID {
 		t.Fatalf("session user = %s, want %s", sessionUser.ID, userID)
 	}
-	if err := repo.Repos().Sessions.DeleteSession(ctx, tokenHash); err != nil {
+
+	rotatedAccessHash := fmt.Sprintf("rotated-%d", suffix)
+	rotatedUser, err := repo.Repos().Sessions.RotateAccessToken(
+		ctx,
+		refreshTokenHash,
+		rotatedAccessHash,
+		time.Now().Add(24*time.Hour),
+		time.Now().Add(time.Hour),
+	)
+	if err != nil {
+		t.Fatalf("rotate access token: %v", err)
+	}
+	if rotatedUser.ID != userID {
+		t.Fatalf("rotated user = %s, want %s", rotatedUser.ID, userID)
+	}
+	if _, err := repo.Repos().Sessions.GetSessionUserByAccessToken(ctx, accessTokenHash); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("old access token error = %v, want ErrNotFound", err)
+	}
+	if err := repo.Repos().Sessions.DeleteSessionByRefreshToken(ctx, refreshTokenHash); err != nil {
 		t.Fatalf("delete session: %v", err)
 	}
-	if _, err := repo.Repos().Sessions.GetSessionUser(ctx, tokenHash); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := repo.Repos().Sessions.GetSessionUserByAccessToken(ctx, rotatedAccessHash); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("get deleted session error = %v, want ErrNotFound", err)
 	}
 

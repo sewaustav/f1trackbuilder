@@ -144,7 +144,7 @@
 - [x] Бэк: CRUD проектов (JSONB) + миграции
 - [x] Фронт: локальное сохранение/загрузка и список копий в инспекторе
 - [x] Автосохранение в localStorage как fallback
-- [x] Auth: регистрация/вход по email и паролю, серверные сессии, `GET /auth/me`
+- [x] Auth: регистрация/вход по email и паролю, access/refresh токены, `POST /auth/refresh`, `GET /auth/me`
 - [x] OAuth2-фундамент: `user_identities`, Google/GitHub-провайдеры, state-cookie, callback
 - [x] Владение проектами, `project_members`, роли owner/editor/viewer
 - [x] Ревизии/ETag/If-Match, `schemaVersion`, `project_events`

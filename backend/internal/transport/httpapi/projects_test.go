@@ -41,7 +41,8 @@ func newTestHandler() (*Handler, *memory.Store) {
 func newTestHandlerWithElevation(elevation ElevationService) (*Handler, *memory.Store) {
 	store := memory.New()
 	authService := authsvc.New(store, authsvc.Config{
-		SessionTTL:        time.Hour,
+		AccessTTL:         time.Hour,
+		RefreshTTL:        time.Hour,
 		BcryptCost:        4,
 		AllowRegistration: true,
 		OAuth:             auth.NewOAuthRegistry(nil),
@@ -82,8 +83,9 @@ func performWithIfMatch(h *Handler, method, path, body, token, ifMatch string) *
 }
 
 type sessionPayload struct {
-	Token string     `json:"token"`
-	User  model.User `json:"user"`
+	AccessToken  string     `json:"accessToken"`
+	RefreshToken string     `json:"refreshToken"`
+	User         model.User `json:"user"`
 }
 
 func registerUser(t *testing.T, h *Handler, email, password string) sessionPayload {
@@ -97,8 +99,8 @@ func registerUser(t *testing.T, h *Handler, email, password string) sessionPaylo
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode register: %v", err)
 	}
-	if payload.Token == "" {
-		t.Fatal("register returned empty token")
+	if payload.AccessToken == "" || payload.RefreshToken == "" {
+		t.Fatal("register returned an incomplete token pair")
 	}
 	return payload
 }
@@ -114,7 +116,7 @@ func TestAuthLifecycle(t *testing.T) {
 		t.Fatalf("display name = %q, want driver", payload.User.DisplayName)
 	}
 
-	rec := performRequest(h, http.MethodGet, "/api/v1/auth/me", "", payload.Token)
+	rec := performRequest(h, http.MethodGet, "/api/v1/auth/me", "", payload.AccessToken)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("me status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -125,12 +127,48 @@ func TestAuthLifecycle(t *testing.T) {
 		t.Fatalf("login status = %d: %s", login.Code, login.Body.String())
 	}
 
-	logout := performRequest(h, http.MethodPost, "/api/v1/auth/logout", "", payload.Token)
+	refresh := performRequest(h, http.MethodPost, "/api/v1/auth/refresh",
+		`{"refreshToken":"`+payload.RefreshToken+`"}`, "")
+	if refresh.Code != http.StatusOK {
+		t.Fatalf("refresh status = %d: %s", refresh.Code, refresh.Body.String())
+	}
+	var refreshed sessionPayload
+	if err := json.Unmarshal(refresh.Body.Bytes(), &refreshed); err != nil {
+		t.Fatalf("decode refresh: %v", err)
+	}
+	if refreshed.AccessToken == "" || refreshed.AccessToken == payload.AccessToken {
+		t.Fatalf("refresh did not rotate access token: %+v", refreshed)
+	}
+	if refreshed.RefreshToken != payload.RefreshToken {
+		t.Fatal("refresh token should stay stable")
+	}
+	if rec := performRequest(h, http.MethodGet, "/api/v1/auth/me", "", payload.AccessToken); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("old access token status = %d, want 401", rec.Code)
+	}
+	if rec := performRequest(h, http.MethodGet, "/api/v1/auth/me", "", refreshed.AccessToken); rec.Code != http.StatusOK {
+		t.Fatalf("refreshed access token status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	logout := performRequest(h, http.MethodPost, "/api/v1/auth/logout",
+		`{"refreshToken":"`+refreshed.RefreshToken+`"}`, "")
 	if logout.Code != http.StatusNoContent {
 		t.Fatalf("logout status = %d", logout.Code)
 	}
-	if rec := performRequest(h, http.MethodGet, "/api/v1/auth/me", "", payload.Token); rec.Code != http.StatusUnauthorized {
+	if rec := performRequest(h, http.MethodGet, "/api/v1/auth/me", "", refreshed.AccessToken); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("me after logout status = %d, want 401", rec.Code)
+	}
+	if rec := performRequest(h, http.MethodPost, "/api/v1/auth/refresh",
+		`{"refreshToken":"`+refreshed.RefreshToken+`"}`, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("refresh after logout status = %d, want 401", rec.Code)
+	}
+
+	// Older clients still sign out with a bearer access token.
+	var loginSession sessionPayload
+	if err := json.Unmarshal(login.Body.Bytes(), &loginSession); err != nil {
+		t.Fatalf("decode login: %v", err)
+	}
+	if rec := performRequest(h, http.MethodPost, "/api/v1/auth/logout", "", loginSession.AccessToken); rec.Code != http.StatusNoContent {
+		t.Fatalf("bearer logout status = %d", rec.Code)
 	}
 }
 
@@ -177,7 +215,8 @@ func TestAuthErrors(t *testing.T) {
 func TestRegistrationCanBeDisabled(t *testing.T) {
 	store := memory.New()
 	authService := authsvc.New(store, authsvc.Config{
-		SessionTTL:        time.Hour,
+		AccessTTL:         time.Hour,
+		RefreshTTL:        time.Hour,
 		BcryptCost:        4,
 		AllowRegistration: false,
 	})
@@ -202,7 +241,7 @@ func TestProjectsRequireAuth(t *testing.T) {
 func TestProjectCRUD(t *testing.T) {
 	h, _ := newTestHandler()
 	session := registerUser(t, h, "owner@example.com", "correct-horse")
-	token := session.Token
+	token := session.AccessToken
 	id := uuid.New()
 
 	create := performWithIfMatch(h, http.MethodPut, "/api/v1/projects/"+id.String(),
@@ -330,12 +369,12 @@ func TestCreateProjectConflictKeepsLegacyPayload(t *testing.T) {
 	id := uuid.New()
 	body := `{"id":"` + id.String() + `","name":"First","data":{"schemaVersion":1,"points":[]}}`
 
-	create := performRequest(h, http.MethodPost, "/api/v1/projects", body, session.Token)
+	create := performRequest(h, http.MethodPost, "/api/v1/projects", body, session.AccessToken)
 	if create.Code != http.StatusCreated {
 		t.Fatalf("create status = %d: %s", create.Code, create.Body.String())
 	}
 
-	duplicate := performRequest(h, http.MethodPost, "/api/v1/projects", body, session.Token)
+	duplicate := performRequest(h, http.MethodPost, "/api/v1/projects", body, session.AccessToken)
 	if duplicate.Code != http.StatusConflict {
 		t.Fatalf("duplicate status = %d, want 409: %s", duplicate.Code, duplicate.Body.String())
 	}
@@ -360,13 +399,13 @@ func TestProjectSchemaVersion(t *testing.T) {
 	session := registerUser(t, h, "schema@example.com", "correct-horse")
 
 	unsupported := performWithIfMatch(h, http.MethodPut, "/api/v1/projects/"+uuid.NewString(),
-		`{"name":"New","data":{"schemaVersion":2,"points":[]}}`, session.Token, `"0"`)
+		`{"name":"New","data":{"schemaVersion":2,"points":[]}}`, session.AccessToken, `"0"`)
 	if unsupported.Code != http.StatusBadRequest {
 		t.Fatalf("unsupported schema status = %d, want 400: %s", unsupported.Code, unsupported.Body.String())
 	}
 
 	legacy := performWithIfMatch(h, http.MethodPut, "/api/v1/projects/"+uuid.NewString(),
-		`{"name":"Legacy","data":{"points":[]}}`, session.Token, `"0"`)
+		`{"name":"Legacy","data":{"points":[]}}`, session.AccessToken, `"0"`)
 	if legacy.Code != http.StatusCreated {
 		t.Fatalf("legacy schema status = %d, want 201: %s", legacy.Code, legacy.Body.String())
 	}
@@ -379,23 +418,23 @@ func TestProjectOwnership(t *testing.T) {
 	id := uuid.New()
 
 	create := performWithIfMatch(h, http.MethodPut, "/api/v1/projects/"+id.String(),
-		`{"name":"Alice","data":{"schemaVersion":1,"points":[]}}`, alice.Token, `"0"`)
+		`{"name":"Alice","data":{"schemaVersion":1,"points":[]}}`, alice.AccessToken, `"0"`)
 	if create.Code != http.StatusCreated {
 		t.Fatalf("create status = %d: %s", create.Code, create.Body.String())
 	}
 
-	if rec := performRequest(h, http.MethodGet, "/api/v1/projects/"+id.String(), "", bob.Token); rec.Code != http.StatusNotFound {
+	if rec := performRequest(h, http.MethodGet, "/api/v1/projects/"+id.String(), "", bob.AccessToken); rec.Code != http.StatusNotFound {
 		t.Fatalf("bob get status = %d, want 404", rec.Code)
 	}
 	if rec := performWithIfMatch(h, http.MethodPut, "/api/v1/projects/"+id.String(),
-		`{"name":"Hacked","data":{"schemaVersion":1,"points":[]}}`, bob.Token, `"1"`); rec.Code != http.StatusNotFound {
+		`{"name":"Hacked","data":{"schemaVersion":1,"points":[]}}`, bob.AccessToken, `"1"`); rec.Code != http.StatusNotFound {
 		t.Fatalf("bob update status = %d, want 404", rec.Code)
 	}
-	if rec := performWithIfMatch(h, http.MethodDelete, "/api/v1/projects/"+id.String(), "", bob.Token, `"1"`); rec.Code != http.StatusNotFound {
+	if rec := performWithIfMatch(h, http.MethodDelete, "/api/v1/projects/"+id.String(), "", bob.AccessToken, `"1"`); rec.Code != http.StatusNotFound {
 		t.Fatalf("bob delete status = %d, want 404", rec.Code)
 	}
 
-	list := performRequest(h, http.MethodGet, "/api/v1/projects", "", bob.Token)
+	list := performRequest(h, http.MethodGet, "/api/v1/projects", "", bob.AccessToken)
 	var payload struct {
 		Total int `json:"total"`
 	}

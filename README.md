@@ -40,7 +40,7 @@
 |---|---|
 | Фронт | React + Vite + TypeScript, MapLibre GL JS, Zustand, собственные SVG-графики профилей |
 | Расчёты | чистые TS-модули `src/geometry`, `src/analysis` (профиль, кривизна, racing line, скорость); при нужде — Web Worker |
-| Бэк | Go, Gin, PostgreSQL (pgx), opaque-сессии + OAuth2 |
+| Бэк | Go, Gin, PostgreSQL (pgx), opaque access/refresh-токены + OAuth2 |
 | Инфра | Podman + `podman compose`, отдельный multi-stage `Dockerfile` для бэка и фронта |
 | Хранение | PostgreSQL JSONB для проектов, таблица кэша высот |
 

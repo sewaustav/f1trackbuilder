@@ -25,10 +25,12 @@ cp .env.example .env
 | `POSTGRES_PASSWORD` | `change-me` | Пароль БД (обязательно поменять вне локалки) |
 | `DATABASE_URL` | собирается из значений выше | Полный DSN для бэка |
 | `CORS_ORIGINS` | `http://localhost:5173` | Разрешённые origin'ы, через запятую |
-| `AUTH_SESSION_TTL_HOURS` | `720` | Время жизни серверной сессии (30 дней) |
+| `AUTH_ACCESS_TTL_MINUTES` | `60` | Время жизни access-токена (1 час) |
+| `AUTH_REFRESH_TTL_HOURS` | `720` | Время жизни refresh-сессии (30 дней); продлевается при обновлении |
+| `AUTH_SESSION_TTL_HOURS` | `720` | Устаревшее имя refresh-TTL; используется, только если `AUTH_REFRESH_TTL_HOURS` пуст |
 | `AUTH_BCRYPT_COST` | `12` | Стоимость bcrypt (4–15); в тестах используется 4 |
 | `AUTH_ALLOW_REGISTRATION` | `true` | Разрешить самостоятельную регистрацию |
-| `OAUTH_FRONTEND_URL` | первый `CORS_ORIGINS` | Куда редиректить после OAuth (`/#oauth_token=...`) |
+| `OAUTH_FRONTEND_URL` | первый `CORS_ORIGINS` | Куда редиректить после OAuth (`/#oauth_refresh_token=...`) |
 | `OAUTH_REDIRECT_BASE_URL` | `http://localhost:8080` | Публичный базовый URL API для callback-URL провайдеров |
 | `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | пусто | Включают Google OAuth, если заданы оба |
 | `OAUTH_GITHUB_CLIENT_ID` / `OAUTH_GITHUB_CLIENT_SECRET` | пусто | Включают GitHub OAuth, если заданы оба |

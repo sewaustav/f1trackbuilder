@@ -9,10 +9,7 @@ import (
 	"github.com/sewaustav/f1trackbuilder/backend/internal/model"
 )
 
-const (
-	ctxUserKey      = "f1tb.user"
-	ctxTokenHashKey = "f1tb.tokenHash"
-)
+const ctxUserKey = "f1tb.user"
 
 type registerRequest struct {
 	Email       string `json:"email"`
@@ -23,6 +20,14 @@ type registerRequest struct {
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
+}
+
+type refreshRequest struct {
+	RefreshToken string `json:"refreshToken"`
+}
+
+type logoutRequest struct {
+	RefreshToken string `json:"refreshToken"`
 }
 
 func (h *Handler) register(c *gin.Context) {
@@ -51,9 +56,46 @@ func (h *Handler) login(c *gin.Context) {
 	c.JSON(http.StatusOK, session)
 }
 
+func (h *Handler) refresh(c *gin.Context) {
+	var req refreshRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	session, err := h.auth.Refresh(c.Request.Context(), req.RefreshToken)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, session)
+}
+
 func (h *Handler) logout(c *gin.Context) {
-	tokenHash := c.GetString(ctxTokenHashKey)
-	if err := h.auth.Logout(c.Request.Context(), tokenHash); err != nil {
+	// New clients send the refresh token in the body so logout still works
+	// after the access token expired. Older clients keep using the bearer
+	// access token.
+	var req logoutRequest
+	if c.Request.ContentLength > 0 {
+		if !bindJSON(c, &req) {
+			return
+		}
+	}
+
+	ctx := c.Request.Context()
+	if strings.TrimSpace(req.RefreshToken) != "" {
+		if err := h.auth.LogoutByRefreshToken(ctx, req.RefreshToken); err != nil {
+			writeError(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+		return
+	}
+
+	token, ok := bearerToken(c)
+	if !ok {
+		apiError(c, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if err := h.auth.LogoutByAccessToken(ctx, token); err != nil {
 		writeError(c, err)
 		return
 	}
@@ -76,14 +118,13 @@ func (h *Handler) requireAuth(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	user, tokenHash, err := h.auth.Authenticate(c.Request.Context(), token)
+	user, _, err := h.auth.Authenticate(c.Request.Context(), token)
 	if err != nil {
 		writeError(c, err)
 		c.Abort()
 		return
 	}
 	c.Set(ctxUserKey, user)
-	c.Set(ctxTokenHashKey, tokenHash)
 	c.Next()
 }
 

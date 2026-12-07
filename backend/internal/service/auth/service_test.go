@@ -13,13 +13,14 @@ import (
 func newTestService(t *testing.T, allowRegistration bool) *Service {
 	t.Helper()
 	return New(memory.New(), Config{
-		SessionTTL:        time.Hour,
+		AccessTTL:         time.Hour,
+		RefreshTTL:        time.Hour,
 		BcryptCost:        4,
 		AllowRegistration: allowRegistration,
 	})
 }
 
-func TestServiceRegisterLoginLogout(t *testing.T) {
+func TestServiceRegisterLoginRefreshLogout(t *testing.T) {
 	ctx := context.Background()
 	service := newTestService(t, true)
 
@@ -27,19 +28,42 @@ func TestServiceRegisterLoginLogout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	if session.Token == "" || session.User.Email != "driver@example.com" {
+	if session.AccessToken == "" || session.RefreshToken == "" || session.User.Email != "driver@example.com" {
 		t.Fatalf("unexpected session: %+v", session)
+	}
+	if session.AccessToken == session.RefreshToken {
+		t.Fatal("access and refresh tokens must differ")
 	}
 	if session.User.DisplayName != "driver" {
 		t.Fatalf("display name = %q, want driver", session.User.DisplayName)
 	}
 
-	user, tokenHash, err := service.Authenticate(ctx, session.Token)
+	user, tokenHash, err := service.Authenticate(ctx, session.AccessToken)
 	if err != nil {
 		t.Fatalf("authenticate: %v", err)
 	}
 	if user.ID != session.User.ID || tokenHash == "" {
 		t.Fatalf("unexpected authenticated user: %+v hash=%q", user, tokenHash)
+	}
+
+	refreshed, err := service.Refresh(ctx, session.RefreshToken)
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if refreshed.AccessToken == "" || refreshed.AccessToken == session.AccessToken {
+		t.Fatalf("refresh did not rotate access token: %+v", refreshed)
+	}
+	if refreshed.RefreshToken != session.RefreshToken {
+		t.Fatal("refresh token should stay stable")
+	}
+	if refreshed.User.ID != session.User.ID {
+		t.Fatalf("refresh user = %s, want %s", refreshed.User.ID, session.User.ID)
+	}
+	if _, _, err := service.Authenticate(ctx, session.AccessToken); !errors.Is(err, apperrors.ErrUnauthorized) {
+		t.Fatalf("old access token error = %v, want ErrUnauthorized", err)
+	}
+	if _, _, err := service.Authenticate(ctx, refreshed.AccessToken); err != nil {
+		t.Fatalf("authenticate refreshed access token: %v", err)
 	}
 
 	login, err := service.Login(ctx, "DRIVER@example.com", "correct-horse")
@@ -50,11 +74,25 @@ func TestServiceRegisterLoginLogout(t *testing.T) {
 		t.Fatalf("login user = %s, want %s", login.User.ID, session.User.ID)
 	}
 
-	if err := service.Logout(ctx, tokenHash); err != nil {
+	if err := service.LogoutByRefreshToken(ctx, refreshed.RefreshToken); err != nil {
 		t.Fatalf("logout: %v", err)
 	}
-	if _, _, err := service.Authenticate(ctx, session.Token); !errors.Is(err, apperrors.ErrUnauthorized) {
+	if _, _, err := service.Authenticate(ctx, refreshed.AccessToken); !errors.Is(err, apperrors.ErrUnauthorized) {
 		t.Fatalf("authenticate after logout error = %v, want ErrUnauthorized", err)
+	}
+	if _, err := service.Refresh(ctx, refreshed.RefreshToken); !errors.Is(err, apperrors.ErrUnauthorized) {
+		t.Fatalf("refresh after logout error = %v, want ErrUnauthorized", err)
+	}
+
+	if err := service.LogoutByAccessToken(ctx, login.AccessToken); err != nil {
+		t.Fatalf("logout by access token: %v", err)
+	}
+	if _, _, err := service.Authenticate(ctx, login.AccessToken); !errors.Is(err, apperrors.ErrUnauthorized) {
+		t.Fatalf("authenticate after access logout error = %v, want ErrUnauthorized", err)
+	}
+
+	if _, err := service.Refresh(ctx, "not-a-real-token"); !errors.Is(err, apperrors.ErrUnauthorized) {
+		t.Fatalf("unknown refresh token error = %v, want ErrUnauthorized", err)
 	}
 }
 

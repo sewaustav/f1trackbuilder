@@ -26,7 +26,9 @@ const maxRequestBodyBytes = 4 << 20
 type AuthService interface {
 	Register(ctx context.Context, email, password, displayName string) (authsvc.Session, error)
 	Login(ctx context.Context, email, password string) (authsvc.Session, error)
-	Logout(ctx context.Context, tokenHash string) error
+	Refresh(ctx context.Context, refreshToken string) (authsvc.Session, error)
+	LogoutByAccessToken(ctx context.Context, accessToken string) error
+	LogoutByRefreshToken(ctx context.Context, refreshToken string) error
 	Authenticate(ctx context.Context, token string) (model.User, string, error)
 	Providers() []string
 	StartOAuth(name string) (authURL, state string, err error)
@@ -103,7 +105,8 @@ func (h *Handler) Router(corsOrigins []string) *gin.Engine {
 	authRoutes := api.Group("/auth")
 	authRoutes.POST("/register", h.register)
 	authRoutes.POST("/login", h.login)
-	authRoutes.POST("/logout", h.requireAuth, h.logout)
+	authRoutes.POST("/refresh", h.refresh)
+	authRoutes.POST("/logout", h.logout)
 	authRoutes.GET("/me", h.requireAuth, h.me)
 	authRoutes.GET("/oauth/providers", h.oauthProviders)
 	authRoutes.GET("/oauth/:provider/start", h.oauthStart)

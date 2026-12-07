@@ -32,7 +32,8 @@ func oauthTestHandler() *Handler {
 		},
 	}
 	authService := authsvc.New(store, authsvc.Config{
-		SessionTTL:        time.Hour,
+		AccessTTL:         time.Hour,
+		RefreshTTL:        time.Hour,
 		BcryptCost:        4,
 		AllowRegistration: true,
 		OAuth:             auth.NewOAuthRegistry([]auth.OAuthProvider{provider}),

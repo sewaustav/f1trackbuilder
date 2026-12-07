@@ -33,14 +33,15 @@ PostgreSQL 16
 
 ## 3. API (реализовано)
 
-Все `/api/v1/projects/*` требуют `Authorization: Bearer <session token>`. Пользователь видит только свои проекты и проекты, где он участник (`project_members`).
+Все `/api/v1/projects/*` требуют `Authorization: Bearer <access token>`. Пользователь видит только свои проекты и проекты, где он участник (`project_members`).
 
 | Метод | Путь | Назначение |
 |---|---|---|
 | `GET` | `/api/v1/health` | Проверка бэка и БД |
-| `POST` | `/api/v1/auth/register` | Регистрация по email/паролю → сессия |
-| `POST` | `/api/v1/auth/login` | Вход по email/паролю → сессия |
-| `POST` | `/api/v1/auth/logout` | Удалить текущую сессию |
+| `POST` | `/api/v1/auth/register` | Регистрация по email/паролю → access + refresh |
+| `POST` | `/api/v1/auth/login` | Вход по email/паролю → access + refresh |
+| `POST` | `/api/v1/auth/refresh` | Обменять refresh-токен на новый access |
+| `POST` | `/api/v1/auth/logout` | Удалить сессию (refresh в теле или access в `Authorization`) |
 | `GET` | `/api/v1/auth/me` | Текущий пользователь |
 | `GET` | `/api/v1/auth/oauth/providers` | Список включённых OAuth-провайдеров |
 | `GET` | `/api/v1/auth/oauth/{provider}/start` | Начать OAuth2 authorization-code flow |
@@ -64,9 +65,11 @@ PostgreSQL 16
 ### Сессии и OAuth
 
 - Пароли хранятся как bcrypt-хеши в `user_identities` (`provider = 'password'`).
-- Сессия — случайный opaque-токен; в БД лежит только SHA-256, срок жизни настраивается.
-- OAuth2-провайдеры (Google, GitHub) регистрируются только при наличии `*_CLIENT_ID`/`*_CLIENT_SECRET`; callback обменивает код на access token, читает профиль, привязывает `(provider, subject)` к существующему пользователю по email или создаёт нового.
-- Frontend получает OAuth-сессию через URL-fragment (`/#oauth_token=...`), который не уходит на сервер; API-клиенты могут запросить JSON через `?redirect=0`.
+- Пара токенов: короткий access (по умолчанию 1 час) для `Authorization: Bearer` и долгоживущий refresh (по умолчанию 30 дней) для `POST /auth/refresh`. Оба — случайные opaque-значения; в БД лежат только их SHA-256.
+- Refresh-сессия продлевается при каждом обновлении (sliding TTL), поэтому активный клиент не разлогинивается. Access-токен при refresh ротируется, refresh-токен остаётся стабильным.
+- Frontend хранит refresh-токен в `localStorage`, access — только в памяти. При загрузке страницы и при `401` клиент автоматически обменивает refresh на новый access; параллельные `401` используют один запрос.
+- OAuth2-провайдеры (Google, GitHub) регистрируются только при наличии `*_CLIENT_ID`/`*_CLIENT_SECRET`; callback обменивает код на access token провайдера, читает профиль, привязывает `(provider, subject)` к существующему пользователю по email или создаёт нового.
+- Frontend получает OAuth refresh-токен через URL-fragment (`/#oauth_refresh_token=...`), который не уходит на сервер; API-клиенты могут запросить полную пару через `?redirect=0`.
 - `project_members` (`owner`/`editor`/`viewer`) и append-only `project_events` — база для совместного редактирования и будущих гонок; сейчас используется владение и проверка ролей.
 
 `POST /elevation/batch` пример:
@@ -107,10 +110,13 @@ CREATE TABLE user_identities (
 );
 
 CREATE TABLE sessions (
-    token_hash   TEXT PRIMARY KEY,  -- SHA-256, не сам токен
-    user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    expires_at   TIMESTAMPTZ NOT NULL,
-    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    refresh_token_hash TEXT PRIMARY KEY,  -- SHA-256 refresh-токена
+    access_token_hash  TEXT UNIQUE,       -- SHA-256 текущего access-токена
+    user_id            UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    refresh_expires_at TIMESTAMPTZ NOT NULL,
+    access_expires_at  TIMESTAMPTZ,
+    last_seen_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE projects (
@@ -206,7 +212,7 @@ CREATE TABLE elevation_cache (
 2. Esri World Imagery как спутник по умолчанию (нужна атрибуция); заменяется через env.
 3. Базовый слой карты — растровые тайлы OpenStreetMap (без ключа), спутник — Esri World Imagery; источник спутника меняется через env.
 4. Спутник Esri имеет нативные тайлы до `z19`; зум карты ограничен `19`. Одиночные ошибки тайлов игнорируются, а fallback на схему с уведомлением срабатывает только после нескольких ошибок подряд при `z≥18.5`, чтобы спутник не сбрасывался на среднем зуме. Mapbox не используется (токен/биллинг/проприетарная библиотека).
-5. Авторизация обязательна для проектов: email/пароль (bcrypt) + opaque-сессии; OAuth2-провайдеры подключаются через env без изменения схемы. CORS ограничен origin'ом фронта.
+5. Авторизация обязательна для проектов: email/пароль (bcrypt) + opaque access/refresh-токены; OAuth2-провайдеры подключаются через env без изменения схемы. CORS ограничен origin'ом фронта.
 6. Point-to-point заложен в модель (`closed: false`, отдельные `startS`/`finishS`), UI-режим — позже.
 7. Сворачиваемые панели хранят состояние в `localStorage`; `ResizeObserver` вызывает `map.resize()` после изменения layout.
 8. Мосты и тоннели — диапазоны по осевой дистанции с плавным вертикальным смещением; это позволяет пересекать трассу с самой собой без 3D-меша и остаётся совместимым с 2D-профилем.
