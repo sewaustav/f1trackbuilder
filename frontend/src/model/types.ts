@@ -16,63 +16,69 @@ export type Tool =
 export type PointType = "smooth" | "corner" | "kink";
 export type ElevationMode = "terrain" | "manual" | "relative";
 
-/** Barrier placement kinds used while designing a closed circuit. */
-export type BarrierType = "wall" | "tire" | "tp";
+/** Barrier placement kinds. Barriers are independent map objects, not tied to the track. */
+export type BarrierType = "tire" | "wall" | "tecpro";
 
 export interface Barrier {
   id: string;
   type: BarrierType;
-  /** Distance along the centerline from the start, meters. */
-  s: number;
+  /** Absolute placement on the map. */
+  lat: number;
+  lon: number;
 }
 
 export const BARRIER_TYPES: { value: BarrierType; label: string }[] = [
-  { value: "wall", label: "Бетонная стена" },
   { value: "tire", label: "Шины" },
-  { value: "tp", label: "Временный барьер" },
+  { value: "wall", label: "Бетонная стена" },
+  { value: "tecpro", label: "Tecpro" },
 ];
 
 export const BARRIER_SPECS: Record<
   BarrierType,
   { label: string; color: string; description: string }
 > = {
-  wall: {
-    label: "Бетонная стена",
-    color: "#dc2626",
-    description: "Неподвижный барьер: сужает траекторию на дизайн-этапе.",
-  },
   tire: {
     label: "Шины",
     color: "#facc15",
-    description: "Скользящие барьеры из шин, мягче бетона, удобны для отработки.",
+    description: "Связка шин: мягкий барьер для тренировочных и временных трасс.",
   },
-  tp: {
-    label: "Временный барьер",
-    color: "#38bdf8",
-    description: "Транспортировочный/временный барьер для расстановки трасс.",
+  wall: {
+    label: "Бетонная стена",
+    color: "#dc2626",
+    description: "Капитальная бетонная стена с отбойником.",
+  },
+  tecpro: {
+    label: "Tecpro",
+    color: "#f97316",
+    description: "Модульный барьер Tecpro: гасит энергию удара и собирается секциями.",
   },
 };
 
 /** Trackside infrastructure kinds. */
-export type TracksideKind = "stand" | "marshalPost" | "building" | "mixZone" | "parking";
+export type TracksideKind =
+  | "stand"
+  | "generalAdmission"
+  | "pitBuilding"
+  | "teamBuilding"
+  | "mediaCenter"
+  | "serviceBuilding";
 
 export const TRACKSIDE_KINDS: { value: TracksideKind; label: string; color: string }[] = [
   { value: "stand", label: "Трибуна", color: "#38bdf8" },
-  { value: "marshalPost", label: "Пост маршала", color: "#facc15" },
-  { value: "building", label: "Здание", color: "#a78bfa" },
-  { value: "mixZone", label: "Mix zone", color: "#fb923c" },
-  { value: "parking", label: "Парковка", color: "#94a3b8" },
+  { value: "generalAdmission", label: "Зона свободного размещения", color: "#facc15" },
+  { value: "pitBuilding", label: "Здание боксов", color: "#a78bfa" },
+  { value: "teamBuilding", label: "Здания команд", color: "#22c55e" },
+  { value: "mediaCenter", label: "Медиацентр", color: "#fb923c" },
+  { value: "serviceBuilding", label: "Служебные постройки", color: "#94a3b8" },
 ];
 
-/** Trackside content placed around the track: stands, marshal posts, buildings, mix zones. */
+/** Trackside infrastructure placed anywhere on the map, independent of the track. */
 export interface TracksideObject {
   id: string;
   kind: TracksideKind;
-  /** Distance along the centerline, meters (stands / marshal posts / zones). */
-  s?: number;
-  /** Absolute placement for buildings and mix zones. */
-  lat?: number;
-  lon?: number;
+  /** Absolute placement on the map. */
+  lat: number;
+  lon: number;
   /** Stands capacity in spectators. */
   capacity?: number;
 }
@@ -202,15 +208,22 @@ export const KERB_SIDES: { value: KerbSide; label: string }[] = [
   { value: "both", label: "С двух сторон" },
 ];
 
-export type RunOffType = "asphalt" | "gravel" | "grass" | "barrier";
+export type RunOffType = "asphalt" | "grass" | "sand" | "gravel" | "dirt";
+
+/** One side of a run-off section: surface type plus its width in metres. */
+export interface RunOffSide {
+  type: RunOffType;
+  widthM: number;
+}
 
 export interface RunOffSection {
   id: string;
-  type: RunOffType;
-  side: KerbSide;
   startS: number;
   endS: number;
-  widthM: number;
+  /** Left run-off, when present. */
+  left?: RunOffSide;
+  /** Right run-off, when present. */
+  right?: RunOffSide;
 }
 
 export interface RunOffSpec {
@@ -226,9 +239,10 @@ export interface RunOffSpec {
 
 export const RUNOFF_TYPES: { value: RunOffType; label: string }[] = [
   { value: "asphalt", label: "Асфальт" },
-  { value: "gravel", label: "Гравий" },
   { value: "grass", label: "Трава" },
-  { value: "barrier", label: "Барьер / стена" },
+  { value: "sand", label: "Песок" },
+  { value: "gravel", label: "Гравий" },
+  { value: "dirt", label: "Грунт" },
 ];
 
 export const RUNOFF_SPECS: Record<RunOffType, RunOffSpec> = {
@@ -240,14 +254,6 @@ export const RUNOFF_SPECS: Record<RunOffType, RunOffSpec> = {
     grip: 1,
     description: "Асфальтовая зона вылета, немного расширяет идеальную траекторию.",
   },
-  gravel: {
-    label: "Гравий",
-    widthM: 10,
-    color: "#c2a878",
-    allowanceM: 0,
-    grip: 0.55,
-    description: "Гравийная ловушка: траектория не использует её штатно.",
-  },
   grass: {
     label: "Трава",
     widthM: 8,
@@ -256,13 +262,29 @@ export const RUNOFF_SPECS: Record<RunOffType, RunOffSpec> = {
     grip: 0.4,
     description: "Травяная зона с низким сцеплением.",
   },
-  barrier: {
-    label: "Барьер / стена",
-    widthM: 2,
-    color: "#dc2626",
-    allowanceM: -0.4,
-    grip: 0.2,
-    description: "Отбойник или стена: сужает доступную траекторию.",
+  sand: {
+    label: "Песок",
+    widthM: 10,
+    color: "#d9c48f",
+    allowanceM: 0,
+    grip: 0.35,
+    description: "Песчаная ловушка: сильно замедляет вылетевшую машину.",
+  },
+  gravel: {
+    label: "Гравий",
+    widthM: 10,
+    color: "#c2a878",
+    allowanceM: 0,
+    grip: 0.55,
+    description: "Гравийная ловушка: траектория не использует её штатно.",
+  },
+  dirt: {
+    label: "Грунт",
+    widthM: 8,
+    color: "#8b5e3c",
+    allowanceM: 0,
+    grip: 0.5,
+    description: "Грунтовая зона вылета с невысоким сцеплением.",
   },
 };
 
@@ -399,9 +421,9 @@ export interface TrackProject {
   lineSettings?: RacingLineSettings;
   units: "metric";
   view?: { center: [number, number]; zoom: number };
-  /** Design-time barrier placements along the centerline. */
+  /** Barrier placements anywhere on the map, independent of the track. */
   barriers?: Barrier[];
-  /** Trackside infrastructure placed around the track. */
+  /** Trackside infrastructure placed anywhere on the map. */
   trackside?: TracksideObject[];
 }
 

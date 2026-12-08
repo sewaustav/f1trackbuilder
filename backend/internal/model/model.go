@@ -50,27 +50,27 @@ type ProjectSummary struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
-// Barrier is a design-time placement of a trackside barrier inside the
-// project editor payload (the GeoJSON container stored as f1tb.project).
-// Type is one of: "wall" (concrete wall), "tire" (tyres) and "tp" (temporary
-// barrier).
+// Barrier is a barrier placement anywhere on the map inside the project
+// editor payload (the GeoJSON container stored as f1tb.project). Barriers are
+// independent of the track. Type is one of: "tire" (tyres), "wall" (concrete
+// wall) and "tecpro" (modular energy-absorbing barrier).
 type Barrier struct {
-	ID   string  `json:"id"`
-	Type string  `json:"type"`
-	S    float64 `json:"s"`
+	ID   string   `json:"id"`
+	Type string   `json:"type"`
+	Lat  *float64 `json:"lat"`
+	Lon  *float64 `json:"lon"`
 }
 
-// TracksideObject covers infrastructure placed around the track: stands,
-// marshal posts, building boxes and mix zones. New kinds are added additively;
-// position and capacity fields stay optional because their meaning depends on
-// the kind.
+// TracksideObject covers infrastructure placed anywhere on the map: stands,
+// general-admission zones, pit buildings, team buildings, media centres and
+// service buildings. New kinds are added additively; capacity stays optional
+// because its meaning depends on the kind.
 type TracksideObject struct {
-	ID       string  `json:"id"`
-	Kind     string  `json:"kind"`
-	S        float64 `json:"s,omitempty"`
-	Lat      float64 `json:"lat,omitempty"`
-	Lon      float64 `json:"lon,omitempty"`
-	Capacity int     `json:"capacity,omitempty"`
+	ID       string   `json:"id"`
+	Kind     string   `json:"kind"`
+	Lat      *float64 `json:"lat"`
+	Lon      *float64 `json:"lon"`
+	Capacity int      `json:"capacity,omitempty"`
 }
 
 const (

@@ -93,6 +93,7 @@ export function PropertiesPanel() {
   const deleteKerb = useProjectStore((s) => s.deleteKerb);
   const selectKerb = useProjectStore((s) => s.selectKerb);
   const updateRunoff = useProjectStore((s) => s.updateRunoff);
+  const setRunoffSide = useProjectStore((s) => s.setRunoffSide);
   const deleteRunoff = useProjectStore((s) => s.deleteRunoff);
   const selectRunoff = useProjectStore((s) => s.selectRunoff);
   const updateStructure = useProjectStore((s) => s.updateStructure);
@@ -104,6 +105,8 @@ export function PropertiesPanel() {
   const updateTracksideObject = useProjectStore((s) => s.updateTracksideObject);
   const deleteTracksideObject = useProjectStore((s) => s.deleteTracksideObject);
   const selectTracksideObject = useProjectStore((s) => s.selectTracksideObject);
+  const setTool = useProjectStore((s) => s.setTool);
+  const tool = useProjectStore((s) => s.tool);
   const updatePitLane = useProjectStore((s) => s.updatePitLane);
   const setPitLimiterStart = useProjectStore((s) => s.setPitLimiterStart);
   const removeLastPitPoint = useProjectStore((s) => s.removeLastPitPoint);
@@ -114,6 +117,11 @@ export function PropertiesPanel() {
   const setRunoffType = useUiStore((s) => s.setRunoffType);
   const structureKind = useUiStore((s) => s.structureKind);
   const setStructureKind = useUiStore((s) => s.setStructureKind);
+  const barrierType = useUiStore((s) => s.barrierType);
+  const setBarrierType = useUiStore((s) => s.setBarrierType);
+  const tracksideKind = useUiStore((s) => s.tracksideKind);
+  const setTracksideKind = useUiStore((s) => s.setTracksideKind);
+  const showNotice = useUiStore((s) => s.showNotice);
   const toggleRightPanel = useUiStore((s) => s.toggleRightPanel);
   const analysis = useTrackAnalysis();
 
@@ -490,7 +498,7 @@ export function PropertiesPanel() {
           <h2 className="panel-title">Зоны вылета · {runoffs.length}</h2>
           <div className="panel-body">
             <label className="field">
-              <span className="field-label">Тип новой зоны</span>
+              <span className="field-label">Тип для новых зон</span>
               <select
                 value={runoffType}
                 onChange={(e) => setRunoffType(e.target.value as RunOffType)}
@@ -503,15 +511,24 @@ export function PropertiesPanel() {
               </select>
             </label>
             <p className="panel-hint">
-              Инструмент <kbd>O</kbd>: два клика задают участок. Асфальт немного
-              расширяет идеальную траекторию, гравий и трава — нет, барьер сужает.
+              Инструмент <kbd>O</kbd>: два клика задают участок. После этого укажи
+              тип и ширину отдельно для левой и правой стороны — стороны можно
+              включать независимо.
             </p>
             {runoffs.length === 0 ? (
               <p className="corner-empty">Зон вылета пока нет.</p>
             ) : (
               <div className="kerb-list">
                 {runoffs.map((runoff, i) => {
-                  const spec = RUNOFF_SPECS[runoff.type];
+                  const sides = (["left", "right"] as const).map((side) => {
+                    const edge = runoff[side];
+                    return edge
+                      ? `${side === "left" ? "Слева" : "Справа"}: ${
+                          RUNOFF_SPECS[edge.type].label
+                        } ${edge.widthM.toFixed(0)} м`
+                      : null;
+                  });
+                  const first = runoff.left ?? runoff.right;
                   return (
                     <div
                       key={runoff.id}
@@ -522,10 +539,16 @@ export function PropertiesPanel() {
                       <div className="kerb-row-top">
                         <span
                           className="kerb-swatch"
-                          style={{ background: spec.color }}
+                          style={{
+                            background: first
+                              ? RUNOFF_SPECS[first.type].color
+                              : "transparent",
+                          }}
                         />
                         <b>Зона {i + 1}</b>
-                        <span className="kerb-side">{runoff.widthM.toFixed(0)} м</span>
+                        <span className="kerb-side">
+                          {Math.round(runoff.endS - runoff.startS)} м
+                        </span>
                         <button
                           type="button"
                           className="kerb-delete"
@@ -541,53 +564,20 @@ export function PropertiesPanel() {
                       <div className="kerb-row-meta">
                         {Math.round(runoff.startS)}–{Math.round(runoff.endS)} м
                         {runoff.endS < runoff.startS ? " · через финиш" : ""} ·{" "}
-                        {spec.label} · {spec.grip.toFixed(2)} сцепление
-                      </div>
-                      <div
-                        className="kerb-row-controls"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <select
-                          value={runoff.type}
-                          onChange={(e) =>
-                            updateRunoff(runoff.id, {
-                              type: e.target.value as RunOffType,
-                            })
-                          }
-                          title="Тип покрытия"
-                        >
-                          {RUNOFF_TYPES.map((t) => (
-                            <option key={t.value} value={t.value}>
-                              {t.label}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          value={runoff.side}
-                          onChange={(e) =>
-                            updateRunoff(runoff.id, { side: e.target.value as KerbSide })
-                          }
-                          title="Сторона"
-                        >
-                          {KERB_SIDES.map((s) => (
-                            <option key={s.value} value={s.value}>
-                              {s.label}
-                            </option>
-                          ))}
-                        </select>
+                        {sides.filter(Boolean).join(" · ") || "стороны не заданы"}
                       </div>
                       <div
                         className="kerb-row-controls"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <NumberField
-                          label="Ширина"
-                          value={runoff.widthM}
-                          min={1}
-                          max={60}
-                          step={0.5}
+                          label="Начало"
+                          value={runoff.startS}
+                          min={0}
+                          max={Math.max(0, Math.round(analysis.profile.lengthM))}
+                          step={5}
                           suffix="м"
-                          onChange={(widthM) => updateRunoff(runoff.id, { widthM })}
+                          onChange={(startS) => updateRunoff(runoff.id, { startS })}
                         />
                         <NumberField
                           label="Конец"
@@ -599,6 +589,70 @@ export function PropertiesPanel() {
                           onChange={(endS) => updateRunoff(runoff.id, { endS })}
                         />
                       </div>
+                      {(["left", "right"] as const).map((side) => {
+                        const edge = runoff[side];
+                        const title = side === "left" ? "Левая сторона" : "Правая сторона";
+                        return (
+                          <div
+                            key={side}
+                            className="runoff-side"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <label className="checkbox-field runoff-side-toggle">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(edge)}
+                                onChange={(e) =>
+                                  setRunoffSide(
+                                    runoff.id,
+                                    side,
+                                    e.target.checked
+                                      ? {
+                                          type: runoffType,
+                                          widthM: RUNOFF_SPECS[runoffType].widthM,
+                                        }
+                                      : null,
+                                  )
+                                }
+                              />
+                              {title}
+                            </label>
+                            {edge ? (
+                              <div className="runoff-side-controls">
+                                <select
+                                  value={edge.type}
+                                  onChange={(e) =>
+                                    setRunoffSide(runoff.id, side, {
+                                      ...edge,
+                                      type: e.target.value as RunOffType,
+                                    })
+                                  }
+                                  title="Тип покрытия"
+                                >
+                                  {RUNOFF_TYPES.map((t) => (
+                                    <option key={t.value} value={t.value}>
+                                      {t.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                <NumberField
+                                  label="Ширина"
+                                  value={edge.widthM}
+                                  min={1}
+                                  max={60}
+                                  step={0.5}
+                                  suffix="м"
+                                  onChange={(widthM) =>
+                                    setRunoffSide(runoff.id, side, { ...edge, widthM })
+                                  }
+                                />
+                              </div>
+                            ) : (
+                              <span className="runoff-side-empty">нет</span>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   );
                 })}
@@ -742,45 +796,192 @@ export function PropertiesPanel() {
         </section>
       ) : null}
 
-      {points.length >= 2 ? (
-        <section className="panel-section">
-          <h2 className="panel-title">Барьеры · {barriers.length}</h2>
-          <div className="panel-body">
-            <p className="panel-hint">
-              Инструмент <kbd>N</kbd>: клик по замкнутой трассе ставит барьер.
-              Тип можно сменить здесь.
-            </p>
-            {barriers.length === 0 ? (
-              <p className="corner-empty">Барьеров пока нет.</p>
-            ) : (
-              <div className="kerb-list">
-                {barriers.map((barrier, i) => (
+      <section className="panel-section">
+        <h2 className="panel-title">Барьеры · {barriers.length}</h2>
+        <div className="panel-body">
+          <label className="field">
+            <span className="field-label">Тип барьера</span>
+            <select
+              value={barrierType}
+              onChange={(e) => setBarrierType(e.target.value as BarrierType)}
+            >
+              {BARRIER_TYPES.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className={`ghost-button place-button${tool === "barrier" ? " active" : ""}`}
+            onClick={() => {
+              setTool("barrier");
+              showNotice("Кликни в любом месте карты, чтобы поставить барьер");
+            }}
+          >
+            {tool === "barrier" ? "Кликай по карте…" : "Поставить барьер на карту"}
+          </button>
+          <p className="panel-hint">
+            Барьеры не привязаны к трассе: ставятся в любой точке карты. Тип и
+            координаты можно изменить ниже.
+          </p>
+          {barriers.length === 0 ? (
+            <p className="corner-empty">Барьеров пока нет.</p>
+          ) : (
+            <div className="kerb-list">
+              {barriers.map((barrier, i) => (
+                <div
+                  key={barrier.id}
+                  className={`kerb-row${selectedBarrierId === barrier.id ? " selected" : ""}`}
+                  onClick={() => {
+                    selectBarrier(barrier.id);
+                    getMap()?.easeTo({
+                      center: [barrier.lon, barrier.lat],
+                      duration: 450,
+                    });
+                  }}
+                  title="Перейти к барьеру"
+                >
+                  <div className="kerb-row-top">
+                    <span
+                      className="kerb-swatch"
+                      style={{ background: BARRIER_SPECS[barrier.type].color }}
+                    />
+                    <b>
+                      {BARRIER_SPECS[barrier.type].label} {i + 1}
+                    </b>
+                    <span className="kerb-side">
+                      {barrier.lat.toFixed(4)}, {barrier.lon.toFixed(4)}
+                    </span>
+                    <button
+                      type="button"
+                      className="kerb-delete"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteBarrier(barrier.id);
+                      }}
+                      title="Удалить барьер"
+                    >
+                      ✕
+                    </button>
+                  </div>
                   <div
-                    key={barrier.id}
-                    className={`kerb-row${selectedBarrierId === barrier.id ? " selected" : ""}`}
+                    className="kerb-row-controls"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <label className="field">
+                      <span className="field-label">Тип</span>
+                      <select
+                        value={barrier.type}
+                        onChange={(e) =>
+                          updateBarrier(barrier.id, {
+                            type: e.target.value as BarrierType,
+                          })
+                        }
+                      >
+                        {BARRIER_TYPES.map((t) => (
+                          <option key={t.value} value={t.value}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <NumberField
+                      label="Широта"
+                      value={barrier.lat}
+                      min={-90}
+                      max={90}
+                      step={0.0001}
+                      onChange={(lat) => updateBarrier(barrier.id, { lat })}
+                    />
+                    <NumberField
+                      label="Долгота"
+                      value={barrier.lon}
+                      min={-180}
+                      max={180}
+                      step={0.0001}
+                      onChange={(lon) => updateBarrier(barrier.id, { lon })}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="panel-section">
+        <h2 className="panel-title">Инфраструктура · {trackside.length}</h2>
+        <div className="panel-body">
+          <label className="field">
+            <span className="field-label">Тип объекта</span>
+            <select
+              value={tracksideKind}
+              onChange={(e) => setTracksideKind(e.target.value as TracksideKind)}
+            >
+              {TRACKSIDE_KINDS.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className={`ghost-button place-button${tool === "trackside" ? " active" : ""}`}
+            onClick={() => {
+              setTool("trackside");
+              showNotice("Кликни в любом месте карты, чтобы поставить объект");
+            }}
+          >
+            {tool === "trackside" ? "Кликай по карте…" : "Поставить объект на карту"}
+          </button>
+          <p className="panel-hint">
+            Инфраструктура не привязана к трассе: трибуны, зоны свободного
+            размещения, здание боксов, здания команд, медиацентр и служебные
+            постройки ставятся в любой точке карты.
+          </p>
+          {trackside.length === 0 ? (
+            <p className="corner-empty">Объектов пока нет.</p>
+          ) : (
+            <div className="kerb-list">
+              {trackside.map((object, i) => {
+                const spec =
+                  TRACKSIDE_KINDS.find((t) => t.value === object.kind) ??
+                  TRACKSIDE_KINDS[0];
+                return (
+                  <div
+                    key={object.id}
+                    className={`kerb-row${selectedTracksideObjectId === object.id ? " selected" : ""}`}
                     onClick={() => {
-                      selectBarrier(barrier.id);
-                      focusDistance(barrier.s);
+                      selectTracksideObject(object.id);
+                      getMap()?.easeTo({
+                        center: [object.lon, object.lat],
+                        duration: 450,
+                      });
                     }}
-                    title="Перейти к барьеру"
+                    title="Перейти к объекту"
                   >
                     <div className="kerb-row-top">
                       <span
                         className="kerb-swatch"
-                        style={{ background: BARRIER_SPECS[barrier.type].color }}
+                        style={{ background: spec.color }}
                       />
                       <b>
-                        {BARRIER_SPECS[barrier.type].label} {i + 1}
+                        {spec.label} {i + 1}
                       </b>
-                      <span className="kerb-side">{Math.round(barrier.s)} м</span>
+                      <span className="kerb-side">
+                        {object.lat.toFixed(4)}, {object.lon.toFixed(4)}
+                      </span>
                       <button
                         type="button"
                         className="kerb-delete"
                         onClick={(e) => {
                           e.stopPropagation();
-                          deleteBarrier(barrier.id);
+                          deleteTracksideObject(object.id);
                         }}
-                        title="Удалить барьер"
+                        title="Удалить объект"
                       >
                         ✕
                       </button>
@@ -792,14 +993,14 @@ export function PropertiesPanel() {
                       <label className="field">
                         <span className="field-label">Тип</span>
                         <select
-                          value={barrier.type}
+                          value={object.kind}
                           onChange={(e) =>
-                            updateBarrier(barrier.id, {
-                              type: e.target.value as BarrierType,
+                            updateTracksideObject(object.id, {
+                              kind: e.target.value as TracksideKind,
                             })
                           }
                         >
-                          {BARRIER_TYPES.map((t) => (
+                          {TRACKSIDE_KINDS.map((t) => (
                             <option key={t.value} value={t.value}>
                               {t.label}
                             </option>
@@ -807,131 +1008,41 @@ export function PropertiesPanel() {
                         </select>
                       </label>
                       <NumberField
-                        label="Позиция"
-                        value={barrier.s}
-                        min={0}
-                        max={Math.max(0, Math.round(analysis.profile.lengthM))}
-                        step={5}
-                        suffix="м"
-                        onChange={(s) => updateBarrier(barrier.id, { s })}
+                        label="Широта"
+                        value={object.lat}
+                        min={-90}
+                        max={90}
+                        step={0.0001}
+                        onChange={(lat) => updateTracksideObject(object.id, { lat })}
                       />
+                      <NumberField
+                        label="Долгота"
+                        value={object.lon}
+                        min={-180}
+                        max={180}
+                        step={0.0001}
+                        onChange={(lon) => updateTracksideObject(object.id, { lon })}
+                      />
+                      {object.kind === "stand" ? (
+                        <NumberField
+                          label="Вместимость"
+                          value={object.capacity ?? 0}
+                          min={0}
+                          max={300000}
+                          step={500}
+                          onChange={(capacity) =>
+                            updateTracksideObject(object.id, { capacity })
+                          }
+                        />
+                      ) : null}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      ) : null}
-
-      {points.length >= 2 ? (
-        <section className="panel-section">
-          <h2 className="panel-title">Инфраструктура · {trackside.length}</h2>
-          <div className="panel-body">
-            <p className="panel-hint">
-              Инструмент <kbd>J</kbd>: клик по трассе ставит трибуну, пост маршала,
-              здание, mix zone или парковку.
-            </p>
-            {trackside.length === 0 ? (
-              <p className="corner-empty">Объектов у трассы пока нет.</p>
-            ) : (
-              <div className="kerb-list">
-                {trackside.map((object, i) => {
-                  const spec =
-                    TRACKSIDE_KINDS.find((t) => t.value === object.kind) ??
-                    TRACKSIDE_KINDS[0];
-                  return (
-                    <div
-                      key={object.id}
-                      className={`kerb-row${selectedTracksideObjectId === object.id ? " selected" : ""}`}
-                      onClick={() => {
-                        selectTracksideObject(object.id);
-                        if (object.s !== undefined) focusDistance(object.s);
-                        else if (object.lat !== undefined && object.lon !== undefined) {
-                          getMap()?.easeTo({
-                            center: [object.lon, object.lat],
-                            duration: 450,
-                          });
-                        }
-                      }}
-                      title="Перейти к объекту"
-                    >
-                      <div className="kerb-row-top">
-                        <span
-                          className="kerb-swatch"
-                          style={{ background: spec.color }}
-                        />
-                        <b>
-                          {spec.label} {i + 1}
-                        </b>
-                        <span className="kerb-side">
-                          {object.s !== undefined
-                            ? `${Math.round(object.s)} м`
-                            : "координаты"}
-                        </span>
-                        <button
-                          type="button"
-                          className="kerb-delete"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteTracksideObject(object.id);
-                          }}
-                          title="Удалить объект"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                      <div
-                        className="kerb-row-controls"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <label className="field">
-                          <span className="field-label">Тип</span>
-                          <select
-                            value={object.kind}
-                            onChange={(e) =>
-                              updateTracksideObject(object.id, {
-                                kind: e.target.value as TracksideKind,
-                              })
-                            }
-                          >
-                            {TRACKSIDE_KINDS.map((t) => (
-                              <option key={t.value} value={t.value}>
-                                {t.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <NumberField
-                          label="Позиция"
-                          value={object.s ?? 0}
-                          min={0}
-                          max={Math.max(0, Math.round(analysis.profile.lengthM))}
-                          step={5}
-                          suffix="м"
-                          onChange={(s) => updateTracksideObject(object.id, { s })}
-                        />
-                        {object.kind === "stand" ? (
-                          <NumberField
-                            label="Вместимость"
-                            value={object.capacity ?? 0}
-                            min={0}
-                            max={300000}
-                            step={500}
-                            onChange={(capacity) =>
-                              updateTracksideObject(object.id, { capacity })
-                            }
-                          />
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </section>
-      ) : null}
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
 
       {points.length >= 2 ? (
         <section className="panel-section">

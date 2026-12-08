@@ -319,16 +319,23 @@ func normalizePayload(name string, data json.RawMessage) (normalizedPayload, err
 }
 
 var validBarrierTypes = map[string]bool{
-	"wall": true,
-	"tire": true,
-	"tp":   true,
+	"tire":   true,
+	"wall":   true,
+	"tecpro": true,
+}
+
+func validLatLon(lat, lon *float64) bool {
+	if lat == nil || lon == nil {
+		return false
+	}
+	return *lat >= -90 && *lat <= 90 && *lon >= -180 && *lon <= 180
 }
 
 // validateEditorSections accepts the optional editor-content sections that the
 // backend stores inside the project payload (the GeoJSON container saved as
-// f1tb.project): design-time barriers and trackside infrastructure placed
-// around the track. Sections are additive and optional; schemaVersion stays
-// untouched because unknown optional keys do not break existing clients.
+// f1tb.project): barriers and trackside infrastructure placed anywhere on the
+// map. Sections are additive and optional; schemaVersion stays untouched
+// because unknown optional keys do not break existing clients.
 func validateEditorSections(data json.RawMessage) error {
 	var editor struct {
 		Barriers  []model.Barrier         `json:"barriers"`
@@ -340,7 +347,8 @@ func validateEditorSections(data json.RawMessage) error {
 
 	for i := range editor.Barriers {
 		barrier := &editor.Barriers[i]
-		if barrier.ID == "" || barrier.Type == "" || !validBarrierTypes[barrier.Type] || barrier.S < 0 {
+		if barrier.ID == "" || barrier.Type == "" || !validBarrierTypes[barrier.Type] ||
+			!validLatLon(barrier.Lat, barrier.Lon) {
 			return apperrors.New(
 				apperrors.ErrValidation, "invalid_barrier", "invalid barrier entry",
 			)
@@ -348,7 +356,7 @@ func validateEditorSections(data json.RawMessage) error {
 	}
 	for i := range editor.Trackside {
 		object := &editor.Trackside[i]
-		if object.ID == "" || object.Kind == "" {
+		if object.ID == "" || object.Kind == "" || !validLatLon(object.Lat, object.Lon) {
 			return apperrors.New(
 				apperrors.ErrValidation, "invalid_trackside", "invalid trackside object",
 			)

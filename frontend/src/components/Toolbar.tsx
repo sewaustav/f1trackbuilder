@@ -2,19 +2,14 @@ import { useProjectStore } from "../editor/store";
 import { fitTrack } from "../map/mapRef";
 import type { Tool } from "../model/types";
 import {
-  BARRIER_SPECS,
-  BARRIER_TYPES,
   KERB_SPECS,
   KERB_TYPES,
   RUNOFF_SPECS,
   RUNOFF_TYPES,
   STRUCTURE_KINDS,
-  TRACKSIDE_KINDS,
-  type BarrierType,
   type KerbType,
   type RunOffType,
   type TrackStructureKind,
-  type TracksideKind,
 } from "../model/types";
 import { useUiStore } from "../app/uiStore";
 
@@ -41,8 +36,6 @@ const SURFACE_TOOLS: ToolDef[] = [
   { id: "kerb", icon: "▰", label: "Поребрик", hotkey: "K" },
   { id: "runoff", icon: "▱", label: "Вылет", hotkey: "O" },
   { id: "structure", icon: "⌒", label: "Мост", hotkey: "T" },
-  { id: "barrier", icon: "🧱", label: "Барьер", hotkey: "N" },
-  { id: "trackside", icon: "🏟", label: "Инфра", hotkey: "J" },
 ];
 
 const PIT_TOOLS: ToolDef[] = [
@@ -61,10 +54,6 @@ function isToolDisabled(
   if (tool === "kerb" || tool === "runoff" || tool === "structure") {
     return pointsCount < 2;
   }
-  if (tool === "barrier") {
-    return !closed;
-  }
-  if (tool === "trackside") return pointsCount < 2;
   if (tool === "pit") return pointsCount < 2;
   if (tool === "pitLimit") return pitPointsCount < 2;
   return false;
@@ -92,10 +81,6 @@ export function Toolbar() {
   const setRunoffType = useUiStore((s) => s.setRunoffType);
   const structureKind = useUiStore((s) => s.structureKind);
   const setStructureKind = useUiStore((s) => s.setStructureKind);
-  const barrierType = useUiStore((s) => s.barrierType);
-  const setBarrierType = useUiStore((s) => s.setBarrierType);
-  const tracksideKind = useUiStore((s) => s.tracksideKind);
-  const setTracksideKind = useUiStore((s) => s.setTracksideKind);
 
   const renderTool = (t: ToolDef) => {
     const isDisabled = isToolDisabled(t.id, closed, points.length, pitPoints.length);
@@ -112,10 +97,6 @@ export function Toolbar() {
               showNotice("Старт и финиш доступны только на замкнутой трассе");
             } else if (t.id === "kerb" || t.id === "runoff" || t.id === "structure") {
               showNotice("Поставь минимум две точки, чтобы размечать трассу");
-            } else if (t.id === "barrier") {
-              showNotice("Барьеры ставятся на замкнутой трассе");
-            } else if (t.id === "trackside") {
-              showNotice("Поставь минимум две точки, чтобы размещать инфраструктуру");
             } else if (t.id === "pit") {
               showNotice("Поставь минимум две точки, чтобы рисовать пит-лейн");
             } else if (t.id === "pitLimit") {
@@ -196,45 +177,6 @@ export function Toolbar() {
             {structureKind === "bridge"
               ? "Поднятие трассы над землёй для пересечения с другой частью круга."
               : "Опускание трассы под землю; пересечение остаётся читаемым."}
-          </span>
-        </div>
-      ) : null}
-
-      {tool === "barrier" ? (
-        <div className="tool-options">
-          <span className="tool-options-title">Тип барьера</span>
-          <select
-            value={barrierType}
-            onChange={(e) => setBarrierType(e.target.value as BarrierType)}
-            title="Типы барьеров"
-          >
-            {BARRIER_TYPES.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-          <span className="tool-options-desc">{BARRIER_SPECS[barrierType].description}</span>
-        </div>
-      ) : null}
-
-      {tool === "trackside" ? (
-        <div className="tool-options">
-          <span className="tool-options-title">Инфраструктура</span>
-          <select
-            value={tracksideKind}
-            onChange={(e) => setTracksideKind(e.target.value as TracksideKind)}
-            title="Тип объекта у трассы"
-          >
-            {TRACKSIDE_KINDS.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-          <span className="tool-options-desc">
-            Клик по трассе ставит объект: трибуны, посты маршалов, здания, mix zone,
-            парковки.
           </span>
         </div>
       ) : null}

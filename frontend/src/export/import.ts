@@ -21,6 +21,7 @@ import {
   type RacingLineMode,
   type RacingLineSettings,
   type RunOffSection,
+  type RunOffSide,
   type RunOffType,
   type TrackPoint,
   type TrackProject,
@@ -201,26 +202,59 @@ function normalizeKerbs(raw: unknown): KerbSection[] {
     .filter((item) => item.endS !== item.startS);
 }
 
+function normalizeRunoffSide(raw: unknown): RunOffSide | undefined {
+  if (!isRecord(raw)) return undefined;
+  const type: RunOffType = RUNOFF_TYPES.has(raw.type as string)
+    ? (raw.type as RunOffType)
+    : "asphalt";
+  return {
+    type,
+    widthM: Math.max(0.5, finite(raw.widthM, RUNOFF_SPECS[type].widthM)),
+  };
+}
+
 function normalizeRunoffs(raw: unknown): RunOffSection[] {
   return array(raw)
     .filter(isRecord)
     .map((item) => {
+      const id = text(item.id, newId());
+      const startS = Math.max(0, finite(item.startS, 0));
+      const endS = Math.max(0, finite(item.endS, 0));
+
+      // New per-side shape.
+      if (item.left !== undefined || item.right !== undefined) {
+        const left = normalizeRunoffSide(item.left);
+        const right = normalizeRunoffSide(item.right);
+        if (!left && !right) return null;
+        return {
+          id,
+          startS,
+          endS,
+          ...(left ? { left } : {}),
+          ...(right ? { right } : {}),
+        } satisfies RunOffSection;
+      }
+
+      // Legacy single-side shape: { type, side, widthM }.
       const type: RunOffType = RUNOFF_TYPES.has(item.type as string)
         ? (item.type as RunOffType)
         : "asphalt";
       const side: KerbSide = SIDES.has(item.side as KerbSide)
         ? (item.side as KerbSide)
         : "right";
-      return {
-        id: text(item.id, newId()),
+      const edge: RunOffSide = {
         type,
-        side,
-        startS: Math.max(0, finite(item.startS, 0)),
-        endS: Math.max(0, finite(item.endS, 0)),
-        widthM: Math.max(0, finite(item.widthM, RUNOFF_SPECS[type].widthM)),
+        widthM: Math.max(0.5, finite(item.widthM, RUNOFF_SPECS[type].widthM)),
       };
+      return {
+        id,
+        startS,
+        endS,
+        ...(side === "left" || side === "both" ? { left: { ...edge } } : {}),
+        ...(side === "right" || side === "both" ? { right: { ...edge } } : {}),
+      } satisfies RunOffSection;
     })
-    .filter((item) => item.endS !== item.startS);
+    .filter((item): item is RunOffSection => item !== null && item.endS !== item.startS);
 }
 
 function normalizeStructures(raw: unknown): TrackStructure[] {
@@ -250,15 +284,25 @@ function normalizeBarriers(raw: unknown): Barrier[] {
   const barrierTypes = new Set<string>(BARRIER_TYPES.map((t) => t.value));
   return array(raw)
     .filter(isRecord)
-    .map((item) => {
+    .map((item): Barrier | null => {
+      const lat = finite(item.lat, Number.NaN);
+      const lon = finite(item.lon, Number.NaN);
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        lat < -90 ||
+        lat > 90 ||
+        lon < -180 ||
+        lon > 180
+      ) {
+        return null;
+      }
       const type: BarrierType = barrierTypes.has(item.type as string)
         ? (item.type as BarrierType)
         : "wall";
-      const s = Math.max(0, finite(item.s, 0));
-      const id = text(item.id, newId());
-      return { id, type, s };
+      return { id: text(item.id, newId()), type, lat, lon };
     })
-    .filter((item) => item.s >= 0);
+    .filter((item): item is Barrier => item !== null);
 }
 
 const TRACKSIDE_KIND_VALUES = new Set<string>(TRACKSIDE_KINDS.map((t) => t.value));
@@ -266,21 +310,33 @@ const TRACKSIDE_KIND_VALUES = new Set<string>(TRACKSIDE_KINDS.map((t) => t.value
 function normalizeTrackside(raw: unknown): TracksideObject[] {
   return array(raw)
     .filter(isRecord)
-    .map((item) => {
+    .map((item): TracksideObject | null => {
+      const lat = finite(item.lat, Number.NaN);
+      const lon = finite(item.lon, Number.NaN);
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        lat < -90 ||
+        lat > 90 ||
+        lon < -180 ||
+        lon > 180
+      ) {
+        return null;
+      }
       const kind: TracksideKind = TRACKSIDE_KIND_VALUES.has(item.kind as string)
         ? (item.kind as TracksideKind)
         : "stand";
-      const s = optionalNumber(item.s);
-      const lat = optionalNumber(item.lat);
-      const lon = optionalNumber(item.lon);
       const capacity = optionalNumber(item.capacity);
-      const object: TracksideObject = { id: text(item.id, newId()), kind };
-      if (s !== null) object.s = Math.max(0, s);
-      if (lat !== null) object.lat = lat;
-      if (lon !== null) object.lon = lon;
-      if (capacity !== null) object.capacity = Math.max(0, capacity);
+      const object: TracksideObject = {
+        id: text(item.id, newId()),
+        kind,
+        lat,
+        lon,
+      };
+      if (capacity !== null) object.capacity = Math.max(0, Math.round(capacity));
       return object;
-    });
+    })
+    .filter((item): item is TracksideObject => item !== null);
 }
 
 function normalizePitLane(raw: unknown): PitLane {

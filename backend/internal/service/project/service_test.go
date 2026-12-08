@@ -147,8 +147,8 @@ func TestServiceSaveAcceptsTracksideBarriersAndRejectsInvalid(t *testing.T) {
 	valid := json.RawMessage(`{
 		"schemaVersion":1,
 		"points":[],
-		"barriers":[{"id":"barrier-1","type":"wall","s":12.5}],
-		"trackside":[{"id":"stand-1","kind":"stand","s":40,"capacity":3000}]
+		"barriers":[{"id":"barrier-1","type":"tecpro","lat":47.578,"lon":19.04}],
+		"trackside":[{"id":"stand-1","kind":"stand","lat":47.579,"lon":19.041,"capacity":3000}]
 	}`)
 	updated, err := service.Save(ctx, SaveCommand{
 		ActorID:          actorID,
@@ -164,7 +164,7 @@ func TestServiceSaveAcceptsTracksideBarriersAndRejectsInvalid(t *testing.T) {
 		t.Fatalf("revision = %d, want %d", updated.Project.Revision, created.Project.Revision+1)
 	}
 
-	badBarrier := json.RawMessage(`{"schemaVersion":1,"barriers":[{"id":"barrier-1","type":"mystery","s":1}]}`)
+	badBarrier := json.RawMessage(`{"schemaVersion":1,"barriers":[{"id":"barrier-1","type":"mystery","lat":47.578,"lon":19.04}]}`)
 	if _, err := service.Save(ctx, SaveCommand{
 		ActorID:          actorID,
 		ProjectID:        projectID,
@@ -175,7 +175,7 @@ func TestServiceSaveAcceptsTracksideBarriersAndRejectsInvalid(t *testing.T) {
 		t.Fatalf("invalid barrier error = %v, want ErrValidation", err)
 	}
 
-	badTrackside := json.RawMessage(`{"schemaVersion":1,"trackside":[{"id":"post-1","kind":""}]}`)
+	badTrackside := json.RawMessage(`{"schemaVersion":1,"trackside":[{"id":"post-1","kind":"","lat":47.578,"lon":19.04}]}`)
 	if _, err := service.Save(ctx, SaveCommand{
 		ActorID:          actorID,
 		ProjectID:        projectID,
@@ -184,5 +184,16 @@ func TestServiceSaveAcceptsTracksideBarriersAndRejectsInvalid(t *testing.T) {
 		ExpectedRevision: &updated.Project.Revision,
 	}); !errors.Is(err, apperrors.ErrValidation) {
 		t.Fatalf("invalid trackside error = %v, want ErrValidation", err)
+	}
+
+	missingCoords := json.RawMessage(`{"schemaVersion":1,"barriers":[{"id":"barrier-1","type":"wall","s":12.5}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Legacy barrier",
+		Data:             missingCoords,
+		ExpectedRevision: &updated.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("barrier without coordinates error = %v, want ErrValidation", err)
 	}
 }

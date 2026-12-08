@@ -153,6 +153,8 @@ export function MapView() {
   const selectedKerbId = useProjectStore((s) => s.selectedKerbId);
   const selectedRunoffId = useProjectStore((s) => s.selectedRunoffId);
   const selectedStructureId = useProjectStore((s) => s.selectedStructureId);
+  const selectedBarrierId = useProjectStore((s) => s.selectedBarrierId);
+  const selectedTracksideObjectId = useProjectStore((s) => s.selectedTracksideObjectId);
   const selectedPointId = useProjectStore((s) => s.selectedPointId);
   const tool = useProjectStore((s) => s.tool);
   const baseLayer = useUiStore((s) => s.baseLayer);
@@ -178,8 +180,8 @@ export function MapView() {
       kerbs: buildKerbs(stations, kerbs, closed),
       runoffs: buildRunoffs(stations, runoffs, closed),
       structures: buildStructures(stations, structures, closed),
-      barriers: buildBarriers(stations, barriers, closed),
-      trackside: buildTrackside(stations, trackside, closed),
+      barriers: buildBarriers(barriers),
+      trackside: buildTrackside(trackside),
       startLine: buildTimingLine(stations, closed, startS),
       finishLine: buildTimingLine(stations, closed, finishS),
       timingMarkers: buildTimingMarkers(stations, closed, startS, finishS),
@@ -293,12 +295,14 @@ export function MapView() {
             ["get", "type"],
             "asphalt",
             "#4b5563",
-            "gravel",
-            "#c2a878",
             "grass",
             "#3f6212",
-            "barrier",
-            "#dc2626",
+            "sand",
+            "#d9c48f",
+            "gravel",
+            "#c2a878",
+            "dirt",
+            "#8b5e3c",
             "#4b5563",
           ],
           "fill-opacity": 0.72,
@@ -652,12 +656,12 @@ export function MapView() {
           "circle-color": [
             "match",
             ["get", "type"],
-            "wall",
-            "#dc2626",
             "tire",
             "#facc15",
-            "tp",
-            "#38bdf8",
+            "wall",
+            "#dc2626",
+            "tecpro",
+            "#f97316",
             "#e10600",
           ],
           "circle-stroke-width": 2,
@@ -675,16 +679,44 @@ export function MapView() {
             ["get", "kind"],
             "stand",
             "#38bdf8",
-            "marshalPost",
+            "generalAdmission",
             "#facc15",
-            "building",
+            "pitBuilding",
             "#a78bfa",
-            "mixZone",
+            "teamBuilding",
+            "#22c55e",
+            "mediaCenter",
             "#fb923c",
+            "serviceBuilding",
+            "#94a3b8",
             "#94a3b8",
           ],
           "circle-stroke-width": 2,
           "circle-stroke-color": "#ffffff",
+        },
+      });
+      map.addLayer({
+        id: "barrier-selected",
+        type: "circle",
+        source: BARRIER_SOURCE,
+        filter: ["==", ["get", "id"], ""],
+        paint: {
+          "circle-radius": 10,
+          "circle-color": "rgba(0,0,0,0)",
+          "circle-stroke-width": 3,
+          "circle-stroke-color": "#22d3ee",
+        },
+      });
+      map.addLayer({
+        id: "trackside-selected",
+        type: "circle",
+        source: TRACKSIDE_SOURCE,
+        filter: ["==", ["get", "id"], ""],
+        paint: {
+          "circle-radius": 9,
+          "circle-color": "rgba(0,0,0,0)",
+          "circle-stroke-width": 3,
+          "circle-stroke-color": "#22d3ee",
         },
       });
       map.addLayer({
@@ -895,48 +927,41 @@ export function MapView() {
         return;
       }
       if (state.tool === "barrier") {
-        if (!state.closed) {
-          useUiStore.getState().showNotice("Барьеры ставятся на замкнутой трассе");
-          return;
-        }
-        const stations = analysisRef.current.profile.stations;
-        const count = state.closed && stations.length > 1 ? stations.length - 1 : stations.length;
-        const found = nearestStation(stations, count, e.lngLat.lat, e.lngLat.lng);
-        if (!found || count < 2) {
-          useUiStore.getState().showNotice("Сначала поставь хотя бы две точки");
-          return;
-        }
-        const projected = map.project([found.station.lon, found.station.lat]);
-        if (Math.hypot(projected.x - e.point.x, projected.y - e.point.y) > 48) {
-          useUiStore.getState().showNotice("Кликни по трассе, чтобы поставить барьер");
-          return;
-        }
-        state.addBarrier({ type: useUiStore.getState().barrierType, s: found.station.s });
-        useUiStore.getState().showNotice(`Барьер: ${Math.round(found.station.s)} м`);
+        state.addBarrier({
+          type: useUiStore.getState().barrierType,
+          lat: e.lngLat.lat,
+          lon: e.lngLat.lng,
+        });
+        useUiStore.getState().showNotice("Барьер поставлен. Кликни ещё раз, чтобы добавить следующий.");
         return;
       }
       if (state.tool === "trackside") {
         const stations = analysisRef.current.profile.stations;
-        const count = state.closed && stations.length > 1 ? stations.length - 1 : stations.length;
-        const found = nearestStation(stations, count, e.lngLat.lat, e.lngLat.lng);
-        if (!found || count < 2) {
-          useUiStore.getState().showNotice("Сначала поставь хотя бы две точки");
-          return;
+        let nearest = stations[0];
+        let nearestD = Infinity;
+        for (const station of stations) {
+          const d = haversineM(station, { lat: e.lngLat.lat, lon: e.lngLat.lng });
+          if (d < nearestD) {
+            nearestD = d;
+            nearest = station;
+          }
         }
-        const projected = map.project([found.station.lon, found.station.lat]);
-        if (Math.hypot(projected.x - e.point.x, projected.y - e.point.y) > 48) {
-          useUiStore.getState().showNotice("Кликни по трассе, чтобы разместить объект");
+        if (nearest && nearestD < nearest.widthM / 2 + 2) {
+          useUiStore
+            .getState()
+            .showNotice("Инфраструктуру ставь вне полотна трассы");
           return;
         }
         const kind = useUiStore.getState().tracksideKind;
         state.addTracksideObject({
           kind,
-          s: found.station.s,
+          lat: e.lngLat.lat,
+          lon: e.lngLat.lng,
           ...(kind === "stand" ? { capacity: 5000 } : {}),
         });
         useUiStore
           .getState()
-          .showNotice(`Инфраструктура: ${Math.round(found.station.s)} м`);
+          .showNotice("Объект поставлен. Кликни ещё раз, чтобы добавить следующий.");
         return;
       }
       if (
@@ -988,12 +1013,17 @@ export function MapView() {
             .getState()
             .showNotice(`Поребрик: ${Math.round(range.startS)}–${Math.round(range.endS)} м`);
         } else if (state.tool === "runoff") {
-          state.addRunoff({
+          const edge = {
             type: ui.runoffType,
-            side: finalSide,
+            widthM: RUNOFF_SPECS[ui.runoffType].widthM,
+          };
+          state.addRunoff({
             startS: range.startS,
             endS: range.endS,
-            widthM: RUNOFF_SPECS[ui.runoffType].widthM,
+            ...(finalSide === "left" || finalSide === "both" ? { left: { ...edge } } : {}),
+            ...(finalSide === "right" || finalSide === "both"
+              ? { right: { ...edge } }
+              : {}),
           });
           useUiStore
             .getState()
@@ -1200,13 +1230,20 @@ export function MapView() {
             };
             preview = buildKerbs(stations, [temp], state.closed);
           } else if (state.tool === "runoff") {
+            const edge = {
+              type: ui.runoffType,
+              widthM: RUNOFF_SPECS[ui.runoffType].widthM,
+            };
             const temp: RunOffSection = {
               id: "draft",
-              type: ui.runoffType,
-              side: draft.side,
               startS,
               endS,
-              widthM: RUNOFF_SPECS[ui.runoffType].widthM,
+              ...(draft.side === "left" || draft.side === "both"
+                ? { left: { ...edge } }
+                : {}),
+              ...(draft.side === "right" || draft.side === "both"
+                ? { right: { ...edge } }
+                : {}),
             };
             preview = buildRunoffs(stations, [temp], state.closed);
           } else {
@@ -1397,6 +1434,28 @@ export function MapView() {
       selectedStructureId ?? "___none___",
     ]);
   }, [ready, selectedStructureId]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const map = mapRef.current;
+    if (!map) return;
+    map.setFilter("barrier-selected", [
+      "==",
+      ["get", "id"],
+      selectedBarrierId ?? "___none___",
+    ]);
+  }, [ready, selectedBarrierId]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const map = mapRef.current;
+    if (!map) return;
+    map.setFilter("trackside-selected", [
+      "==",
+      ["get", "id"],
+      selectedTracksideObjectId ?? "___none___",
+    ]);
+  }, [ready, selectedTracksideObjectId]);
 
   useEffect(() => {
     if (!ready) return;

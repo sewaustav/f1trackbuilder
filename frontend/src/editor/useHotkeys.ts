@@ -58,10 +58,10 @@ export function useHotkeys() {
           if (store.points.length >= 2) store.setTool("structure");
           return;
         case "n":
-          if (store.closed) store.setTool("barrier");
+          store.setTool("barrier");
           return;
         case "j":
-          if (store.points.length >= 2) store.setTool("trackside");
+          store.setTool("trackside");
           return;
         case "l":
           if (store.points.length >= 2) store.setTool("pit");

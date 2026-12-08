@@ -155,14 +155,15 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
   const runoffsById = new Map((project.runoffs ?? []).map((runoff) => [runoff.id, runoff]));
   for (const feature of buildRunoffs(stations, project.runoffs ?? [], closed).features) {
     const source = runoffsById.get(String(feature.properties?.id ?? ""));
+    const side = feature.properties?.side;
+    const edge = source && side ? source[side] : undefined;
     features.push({
       ...feature,
       properties: {
         layer: "runoff",
         ...feature.properties,
-        ...(source
-          ? { startS: source.startS, endS: source.endS, widthM: source.widthM }
-          : {}),
+        ...(source ? { startS: source.startS, endS: source.endS } : {}),
+        ...(edge ? { widthM: edge.widthM } : {}),
       },
     });
   }
@@ -188,14 +189,14 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
   }
 
   const barriersById = new Map((project.barriers ?? []).map((barrier) => [barrier.id, barrier]));
-  for (const feature of buildBarriers(stations, project.barriers ?? [], closed).features) {
+  for (const feature of buildBarriers(project.barriers ?? []).features) {
     const source = barriersById.get(String(feature.properties?.id ?? ""));
     features.push({
       ...feature,
       properties: {
         layer: "barrier",
         ...feature.properties,
-        ...(source ? { s: source.s } : {}),
+        ...(source ? { lat: source.lat, lon: source.lon } : {}),
       },
     });
   }
@@ -203,15 +204,14 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
   const tracksideById = new Map(
     (project.trackside ?? []).map((object) => [object.id, object]),
   );
-  for (const feature of buildTrackside(stations, project.trackside ?? [], closed).features) {
+  for (const feature of buildTrackside(project.trackside ?? []).features) {
     const source = tracksideById.get(String(feature.properties?.id ?? ""));
     features.push({
       ...feature,
       properties: {
         layer: "trackside",
         ...feature.properties,
-        ...(source?.lat !== undefined ? { lat: source.lat } : {}),
-        ...(source?.lon !== undefined ? { lon: source.lon } : {}),
+        ...(source ? { lat: source.lat, lon: source.lon } : {}),
       },
     });
   }

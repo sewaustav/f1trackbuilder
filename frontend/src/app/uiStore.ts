@@ -7,6 +7,7 @@ import type {
   TrackStructureKind,
   TracksideKind,
 } from "../model/types";
+import { BARRIER_SPECS, RUNOFF_SPECS, TRACKSIDE_KINDS } from "../model/types";
 
 export type BaseLayer = "street" | "satellite";
 
@@ -105,6 +106,18 @@ let noticeTimer: number | undefined;
 const persisted = loadPersisted();
 const wideScreen = typeof window === "undefined" ? true : window.innerWidth >= 900;
 
+function storedBarrierType(value: BarrierType | undefined): BarrierType {
+  return value && value in BARRIER_SPECS ? value : "wall";
+}
+
+function storedRunoffType(value: RunOffType | undefined): RunOffType {
+  return value && value in RUNOFF_SPECS ? value : "asphalt";
+}
+
+function storedTracksideKind(value: TracksideKind | undefined): TracksideKind {
+  return TRACKSIDE_KINDS.some((kind) => kind.value === value) ? value! : "stand";
+}
+
 export const useUiStore = create<UiStore>((set) => {
   const update = (patch: Partial<UiStore>) =>
     set((state) => {
@@ -125,10 +138,10 @@ export const useUiStore = create<UiStore>((set) => {
     // Auto-sync is opt-in: local-first by default.
     autoSync: persisted.autoSync ?? false,
     kerbType: persisted.kerbType ?? "painted",
-    runoffType: persisted.runoffType ?? "asphalt",
+    runoffType: storedRunoffType(persisted.runoffType),
     structureKind: persisted.structureKind ?? "bridge",
-    barrierType: persisted.barrierType ?? "wall",
-    tracksideKind: persisted.tracksideKind ?? "stand",
+    barrierType: storedBarrierType(persisted.barrierType),
+    tracksideKind: storedTracksideKind(persisted.tracksideKind),
     notice: null,
     setBaseLayer: (baseLayer) => set({ baseLayer }),
     toggleRacingLine: () =>

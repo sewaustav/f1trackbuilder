@@ -18,7 +18,15 @@ function projectPayload() {
     startS: 10,
     finishS: 20,
     kerbs: [{ id: "k1", type: "standard", side: "right", startS: 30, endS: 50 }],
-    runoffs: [{ id: "r1", type: "gravel", side: "left", startS: 60, endS: 70, widthM: 8 }],
+    runoffs: [
+      {
+        id: "r1",
+        startS: 60,
+        endS: 70,
+        left: { type: "gravel", widthM: 8 },
+        right: { type: "grass", widthM: 6 },
+      },
+    ],
     structures: [{ id: "s1", kind: "bridge", startS: 80, endS: 90, clearanceM: 12 }],
     pitLane: {
       points: [
@@ -51,7 +59,8 @@ describe("importTrackFromGeoJson", () => {
     expect(result.project.startS).toBe(10);
     expect(result.project.finishS).toBe(20);
     expect(result.project.kerbs).toHaveLength(1);
-    expect(result.project.runoffs?.[0].widthM).toBe(8);
+    expect(result.project.runoffs?.[0].left?.widthM).toBe(8);
+    expect(result.project.runoffs?.[0].right?.type).toBe("grass");
     expect(result.project.structures?.[0].kind).toBe("bridge");
     expect(result.project.pitLane?.points).toHaveLength(2);
     expect(result.project.pitLane?.speedLimitKph).toBe(80);
@@ -120,47 +129,78 @@ describe("importTrackFromGeoJson", () => {
     expect(normalized.points[1].bankingDeg).toBe(60);
   });
 
-  it("keeps design-time barriers and trackside objects on the normalized project", () => {
+  it("keeps free-standing barriers and trackside objects on the normalized project", () => {
     const normalized = normalizeTrackProject({
       name: "P2",
       closed: true,
       points,
       barriers: [
-        { id: "b1", type: "wall", s: 12 },
-        { id: "b2", type: "tp", s: 34.5 },
+        { id: "b1", type: "wall", lat: 47.578, lon: 19.04 },
+        { id: "b2", type: "tecpro", lat: 47.579, lon: 19.041 },
       ],
       trackside: [
-        { id: "t1", kind: "stand", s: 45, capacity: 8000 },
-        { id: "t2", kind: "building", lat: 47.5785, lon: 19.042 },
+        { id: "t1", kind: "stand", lat: 47.5785, lon: 19.042, capacity: 8000 },
+        { id: "t2", kind: "pitBuilding", lat: 47.5786, lon: 19.043 },
       ],
     });
 
     expect(normalized.barriers).toEqual([
-      { id: "b1", type: "wall", s: 12 },
-      { id: "b2", type: "tp", s: 34.5 },
+      { id: "b1", type: "wall", lat: 47.578, lon: 19.04 },
+      { id: "b2", type: "tecpro", lat: 47.579, lon: 19.041 },
     ]);
     expect(normalized.trackside).toHaveLength(2);
     expect(normalized.trackside?.[0]).toEqual({
       id: "t1",
       kind: "stand",
-      s: 45,
+      lat: 47.5785,
+      lon: 19.042,
       capacity: 8000,
     });
-    expect(normalized.trackside?.[1]?.lat).toBe(47.5785);
-    expect(normalized.trackside?.[1]?.lon).toBe(19.042);
+    expect(normalized.trackside?.[1]?.kind).toBe("pitBuilding");
   });
 
-  it("falls back to safe defaults for invalid barriers", () => {
+  it("falls back to safe defaults for invalid barriers and trackside objects", () => {
     const normalized = normalizeTrackProject({
       name: "P2 invalid",
       closed: false,
       points,
-      barriers: [{ id: "b1", type: "mystery", s: -3 }],
-      trackside: [{ id: "t1", kind: "unknown", capacity: -5 }],
+      barriers: [
+        { id: "b1", type: "mystery", lat: 47.578, lon: 19.04 },
+        { id: "b2", type: "wall" },
+      ],
+      trackside: [
+        { id: "t1", kind: "unknown", lat: 47.578, lon: 19.04, capacity: -5 },
+        { id: "t2", kind: "stand" },
+      ],
     });
 
-    expect(normalized.barriers).toEqual([{ id: expect.any(String), type: "wall", s: 0 }]);
+    expect(normalized.barriers).toEqual([
+      { id: "b1", type: "wall", lat: 47.578, lon: 19.04 },
+    ]);
+    expect(normalized.trackside).toHaveLength(1);
     expect(normalized.trackside?.[0]?.kind).toBe("stand");
     expect(normalized.trackside?.[0]?.capacity).toBe(0);
+  });
+
+  it("migrates legacy single-side run-offs to independent left/right sides", () => {
+    const normalized = normalizeTrackProject({
+      name: "Runoffs",
+      closed: true,
+      points,
+      runoffs: [
+        { id: "r1", type: "gravel", side: "both", startS: 10, endS: 30, widthM: 9 },
+        { id: "r2", type: "barrier", side: "right", startS: 40, endS: 50, widthM: 2 },
+      ],
+    });
+
+    expect(normalized.runoffs?.[0]).toEqual({
+      id: "r1",
+      startS: 10,
+      endS: 30,
+      left: { type: "gravel", widthM: 9 },
+      right: { type: "gravel", widthM: 9 },
+    });
+    expect(normalized.runoffs?.[1]?.left).toBeUndefined();
+    expect(normalized.runoffs?.[1]?.right).toEqual({ type: "asphalt", widthM: 2 });
   });
 });

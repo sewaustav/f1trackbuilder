@@ -392,91 +392,46 @@ export interface DistanceRange {
   endS: number;
 }
 
-/**
- * Stations inside a distance range, kept in travel order. A range with
- * `endS < startS` wraps through the finish line on closed circuits.
- */
 export interface BarrierShapeProperties {
   id: string;
   type: BarrierType;
 }
 
-/** Position on the centerline (lat/lon) at a given distance from the start. */
-function positionAtDistance(
-  stations: ShapeStation[],
-  closed: boolean,
-  s: number,
-): { lat: number; lon: number } | null {
-  if (stations.length === 0) return null;
-  const length = stations[stations.length - 1].s;
-  if (!Number.isFinite(length) || length <= 0) return null;
-  const count = closed && stations.length > 1 ? stations.length - 1 : stations.length;
-  const lastStation = stations[count - 1];
-  let target = s;
-  const turns = Math.floor(s / lastStation.s);
-  if (closed && turns > 0) target = s - turns * lastStation.s;
-  target = Math.max(0, Math.min(target, lastStation.s));
-
-  let bestIndex = 0;
-  let bestDistance = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < count; i++) {
-    const distance = Math.abs(stations[i].s - target);
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      bestIndex = i;
-    }
-  }
-  const station = stations[bestIndex];
-  const nextIndex = (bestIndex + 1) % stations.length;
-  const next = stations[nextIndex];
-  const span = Math.max(1e-6, next.s - station.s);
-  const t = Math.max(0, Math.min(1, (target - station.s) / span));
-  const lat = station.lat + (next.lat - station.lat) * t;
-  const lon = station.lon + (next.lon - station.lon) * t;
-  return { lat, lon };
+export interface TracksideShapeProperties {
+  id: string;
+  kind: TracksideObject["kind"];
+  capacity: number | null;
 }
 
 /**
- * Design-time barrier placements along the centerline. Rendered as point
- * markers whose color follows the barrier type (wall / tire / temporary).
+ * Barrier placements anywhere on the map. Rendered as point markers whose
+ * color follows the barrier type (tires / concrete wall / Tecpro).
  */
 export function buildBarriers(
-  stations: ShapeStation[],
   barriers: Barrier[],
-  closed: boolean,
 ): FeatureCollection<Point, BarrierShapeProperties> {
   const features: Feature<Point, BarrierShapeProperties>[] = [];
   for (const barrier of barriers) {
-    const position = positionAtDistance(stations, closed, barrier.s);
-    if (!position) continue;
+    if (!Number.isFinite(barrier.lat) || !Number.isFinite(barrier.lon)) continue;
     features.push({
       type: "Feature",
       properties: { id: barrier.id, type: barrier.type },
-      geometry: { type: "Point", coordinates: [position.lon, position.lat] },
+      geometry: { type: "Point", coordinates: [barrier.lon, barrier.lat] },
     });
   }
   return { type: "FeatureCollection", features };
 }
 
 /**
- * Trackside infrastructure placed around the track. Objects with `s` are
- * positioned along the centerline; objects with absolute `lat`/`lon` (buildings,
- * mix zones) are placed by coordinates.
+ * Trackside infrastructure placed anywhere on the map. Objects are independent
+ * of the centerline, so they keep their absolute coordinates.
  */
 export function buildTrackside(
-  stations: ShapeStation[],
   objects: TracksideObject[],
-  closed: boolean,
-): FeatureCollection<Point> {
-  const features: Feature<Point>[] = [];
+): FeatureCollection<Point, TracksideShapeProperties> {
+  const features: Feature<Point, TracksideShapeProperties>[] = [];
   for (const object of objects) {
-    const position =
-      object.s != null
-        ? positionAtDistance(stations, closed, object.s)
-        : object.lat != null && object.lon != null
-          ? { lat: object.lat, lon: object.lon }
-          : null;
-    if (!position) continue;
+    if (!Number.isFinite(object.lat) || !Number.isFinite(object.lon)) continue;
     features.push({
       type: "Feature",
       properties: {
@@ -484,12 +439,16 @@ export function buildTrackside(
         kind: object.kind,
         capacity: object.capacity ?? null,
       },
-      geometry: { type: "Point", coordinates: [position.lon, position.lat] },
+      geometry: { type: "Point", coordinates: [object.lon, object.lat] },
     });
   }
   return { type: "FeatureCollection", features };
 }
 
+/**
+ * Stations inside a distance range, kept in travel order. A range with
+ * `endS < startS` wraps through the finish line on closed circuits.
+ */
 export function orderedSectionStations(
   stations: ShapeStation[],
   section: DistanceRange,
@@ -572,13 +531,15 @@ export function buildKerbs(
 export interface RunoffShapeProperties {
   id: string;
   type: RunOffType;
-  side: KerbSide;
+  side: "left" | "right";
+  widthM: number;
 }
 
 /**
  * Run-off ribbons real metres wide between the track edge and the outer edge
  * of the run-off zone. Kerbs render above them, matching how real circuits are
- * layered (track -> run-off -> kerb).
+ * layered (track -> run-off -> kerb). Each side of a section has its own
+ * surface type and width.
  */
 export function buildRunoffs(
   stations: ShapeStation[],
@@ -591,14 +552,18 @@ export function buildRunoffs(
   }
 
   for (const section of sections) {
-    const spec = RUNOFF_SPECS[section.type];
-    if (!spec) continue;
-    const widthM = section.widthM > 0 ? section.widthM : spec.widthM;
-    const sides: ("left" | "right")[] =
-      section.side === "both" ? ["left", "right"] : [section.side];
     const ordered = orderedSectionStations(stations, section, closed);
+    const sides: { side: "left" | "right" }[] = [
+      { side: "left" },
+      { side: "right" },
+    ];
 
-    for (const side of sides) {
+    for (const { side } of sides) {
+      const runoff = section[side];
+      if (!runoff) continue;
+      const spec = RUNOFF_SPECS[runoff.type];
+      if (!spec) continue;
+      const widthM = runoff.widthM > 0 ? runoff.widthM : spec.widthM;
       const sign = side === "right" ? 1 : -1;
       const inner: [number, number][] = [];
       const outer: [number, number][] = [];
@@ -619,7 +584,7 @@ export function buildRunoffs(
       ring.push(ring[0]);
       features.push({
         type: "Feature",
-        properties: { id: section.id, type: section.type, side },
+        properties: { id: section.id, type: runoff.type, side, widthM },
         geometry: { type: "Polygon", coordinates: [ring] },
       });
     }

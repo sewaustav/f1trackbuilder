@@ -94,6 +94,11 @@ interface ProjectStore {
   selectKerb: (id: string | null) => void;
   addRunoff: (runoff: Omit<RunOffSection, "id">) => string;
   updateRunoff: (id: string, patch: Partial<Omit<RunOffSection, "id">>) => void;
+  setRunoffSide: (
+    id: string,
+    side: "left" | "right",
+    value: RunOffSection["left"] | null,
+  ) => void;
   deleteRunoff: (id: string) => void;
   selectRunoff: (id: string | null) => void;
   addStructure: (structure: Omit<TrackStructure, "id">) => string;
@@ -355,6 +360,21 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     set(
       withHistory(state, {
         runoffs: state.runoffs.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  setRunoffSide: (id, side, value) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        runoffs: state.runoffs.map((r) => {
+          if (r.id !== id) return r;
+          const next = { ...r };
+          if (value) next[side] = { ...value };
+          else delete next[side];
+          return next;
+        }),
       }) as Partial<ProjectStore>,
     );
   },
