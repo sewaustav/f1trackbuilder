@@ -9,6 +9,8 @@ import type {
 import {
   KERB_SPECS,
   RUNOFF_SPECS,
+  type Barrier,
+  type BarrierType,
   type KerbSection,
   type KerbSide,
   type KerbType,
@@ -16,6 +18,7 @@ import {
   type RunOffType,
   type TrackStructure,
   type TrackStructureKind,
+  type TracksideObject,
 } from "../model/types";
 
 const DEG = Math.PI / 180;
@@ -393,6 +396,100 @@ export interface DistanceRange {
  * Stations inside a distance range, kept in travel order. A range with
  * `endS < startS` wraps through the finish line on closed circuits.
  */
+export interface BarrierShapeProperties {
+  id: string;
+  type: BarrierType;
+}
+
+/** Position on the centerline (lat/lon) at a given distance from the start. */
+function positionAtDistance(
+  stations: ShapeStation[],
+  closed: boolean,
+  s: number,
+): { lat: number; lon: number } | null {
+  if (stations.length === 0) return null;
+  const length = stations[stations.length - 1].s;
+  if (!Number.isFinite(length) || length <= 0) return null;
+  const count = closed && stations.length > 1 ? stations.length - 1 : stations.length;
+  const lastStation = stations[count - 1];
+  let target = s;
+  const turns = Math.floor(s / lastStation.s);
+  if (closed && turns > 0) target = s - turns * lastStation.s;
+  target = Math.max(0, Math.min(target, lastStation.s));
+
+  let bestIndex = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < count; i++) {
+    const distance = Math.abs(stations[i].s - target);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = i;
+    }
+  }
+  const station = stations[bestIndex];
+  const nextIndex = (bestIndex + 1) % stations.length;
+  const next = stations[nextIndex];
+  const span = Math.max(1e-6, next.s - station.s);
+  const t = Math.max(0, Math.min(1, (target - station.s) / span));
+  const lat = station.lat + (next.lat - station.lat) * t;
+  const lon = station.lon + (next.lon - station.lon) * t;
+  return { lat, lon };
+}
+
+/**
+ * Design-time barrier placements along the centerline. Rendered as point
+ * markers whose color follows the barrier type (wall / tire / temporary).
+ */
+export function buildBarriers(
+  stations: ShapeStation[],
+  barriers: Barrier[],
+  closed: boolean,
+): FeatureCollection<Point, BarrierShapeProperties> {
+  const features: Feature<Point, BarrierShapeProperties>[] = [];
+  for (const barrier of barriers) {
+    const position = positionAtDistance(stations, closed, barrier.s);
+    if (!position) continue;
+    features.push({
+      type: "Feature",
+      properties: { id: barrier.id, type: barrier.type },
+      geometry: { type: "Point", coordinates: [position.lon, position.lat] },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+/**
+ * Trackside infrastructure placed around the track. Objects with `s` are
+ * positioned along the centerline; objects with absolute `lat`/`lon` (buildings,
+ * mix zones) are placed by coordinates.
+ */
+export function buildTrackside(
+  stations: ShapeStation[],
+  objects: TracksideObject[],
+  closed: boolean,
+): FeatureCollection<Point> {
+  const features: Feature<Point>[] = [];
+  for (const object of objects) {
+    const position =
+      object.s != null
+        ? positionAtDistance(stations, closed, object.s)
+        : object.lat != null && object.lon != null
+          ? { lat: object.lat, lon: object.lon }
+          : null;
+    if (!position) continue;
+    features.push({
+      type: "Feature",
+      properties: {
+        id: object.id,
+        kind: object.kind,
+        capacity: object.capacity ?? null,
+      },
+      geometry: { type: "Point", coordinates: [position.lon, position.lat] },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
 export function orderedSectionStations(
   stations: ShapeStation[],
   section: DistanceRange,

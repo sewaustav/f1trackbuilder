@@ -11,6 +11,8 @@ import {
 import { pitLaneLengthM } from "../geometry/pitLane";
 import { getMap } from "../map/mapRef";
 import {
+  BARRIER_SPECS,
+  BARRIER_TYPES,
   DEFAULT_STRUCTURE_CLEARANCE,
   KERB_SIDES,
   KERB_SPECS,
@@ -18,12 +20,15 @@ import {
   RUNOFF_SPECS,
   RUNOFF_TYPES,
   STRUCTURE_KINDS,
+  TRACKSIDE_KINDS,
+  type BarrierType,
   type ElevationMode,
   type KerbSide,
   type KerbType,
   type PointType,
   type RunOffType,
   type TrackStructureKind,
+  type TracksideKind,
 } from "../model/types";
 import { formatLength } from "../utils/format";
 
@@ -69,10 +74,14 @@ export function PropertiesPanel() {
   const kerbs = useProjectStore((s) => s.kerbs);
   const runoffs = useProjectStore((s) => s.runoffs);
   const structures = useProjectStore((s) => s.structures);
+  const barriers = useProjectStore((s) => s.barriers);
+  const trackside = useProjectStore((s) => s.trackside);
   const pitLane = useProjectStore((s) => s.pitLane);
   const selectedKerbId = useProjectStore((s) => s.selectedKerbId);
   const selectedRunoffId = useProjectStore((s) => s.selectedRunoffId);
   const selectedStructureId = useProjectStore((s) => s.selectedStructureId);
+  const selectedBarrierId = useProjectStore((s) => s.selectedBarrierId);
+  const selectedTracksideObjectId = useProjectStore((s) => s.selectedTracksideObjectId);
   const car = useProjectStore((s) => s.car);
   const updatePoint = useProjectStore((s) => s.updatePoint);
   const updateCar = useProjectStore((s) => s.updateCar);
@@ -89,6 +98,12 @@ export function PropertiesPanel() {
   const updateStructure = useProjectStore((s) => s.updateStructure);
   const deleteStructure = useProjectStore((s) => s.deleteStructure);
   const selectStructure = useProjectStore((s) => s.selectStructure);
+  const updateBarrier = useProjectStore((s) => s.updateBarrier);
+  const deleteBarrier = useProjectStore((s) => s.deleteBarrier);
+  const selectBarrier = useProjectStore((s) => s.selectBarrier);
+  const updateTracksideObject = useProjectStore((s) => s.updateTracksideObject);
+  const deleteTracksideObject = useProjectStore((s) => s.deleteTracksideObject);
+  const selectTracksideObject = useProjectStore((s) => s.selectTracksideObject);
   const updatePitLane = useProjectStore((s) => s.updatePitLane);
   const setPitLimiterStart = useProjectStore((s) => s.setPitLimiterStart);
   const removeLastPitPoint = useProjectStore((s) => s.removeLastPitPoint);
@@ -721,6 +736,197 @@ export function PropertiesPanel() {
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {points.length >= 2 ? (
+        <section className="panel-section">
+          <h2 className="panel-title">Барьеры · {barriers.length}</h2>
+          <div className="panel-body">
+            <p className="panel-hint">
+              Инструмент <kbd>N</kbd>: клик по замкнутой трассе ставит барьер.
+              Тип можно сменить здесь.
+            </p>
+            {barriers.length === 0 ? (
+              <p className="corner-empty">Барьеров пока нет.</p>
+            ) : (
+              <div className="kerb-list">
+                {barriers.map((barrier, i) => (
+                  <div
+                    key={barrier.id}
+                    className={`kerb-row${selectedBarrierId === barrier.id ? " selected" : ""}`}
+                    onClick={() => {
+                      selectBarrier(barrier.id);
+                      focusDistance(barrier.s);
+                    }}
+                    title="Перейти к барьеру"
+                  >
+                    <div className="kerb-row-top">
+                      <span
+                        className="kerb-swatch"
+                        style={{ background: BARRIER_SPECS[barrier.type].color }}
+                      />
+                      <b>
+                        {BARRIER_SPECS[barrier.type].label} {i + 1}
+                      </b>
+                      <span className="kerb-side">{Math.round(barrier.s)} м</span>
+                      <button
+                        type="button"
+                        className="kerb-delete"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteBarrier(barrier.id);
+                        }}
+                        title="Удалить барьер"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div
+                      className="kerb-row-controls"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <label className="field">
+                        <span className="field-label">Тип</span>
+                        <select
+                          value={barrier.type}
+                          onChange={(e) =>
+                            updateBarrier(barrier.id, {
+                              type: e.target.value as BarrierType,
+                            })
+                          }
+                        >
+                          {BARRIER_TYPES.map((t) => (
+                            <option key={t.value} value={t.value}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <NumberField
+                        label="Позиция"
+                        value={barrier.s}
+                        min={0}
+                        max={Math.max(0, Math.round(analysis.profile.lengthM))}
+                        step={5}
+                        suffix="м"
+                        onChange={(s) => updateBarrier(barrier.id, { s })}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {points.length >= 2 ? (
+        <section className="panel-section">
+          <h2 className="panel-title">Инфраструктура · {trackside.length}</h2>
+          <div className="panel-body">
+            <p className="panel-hint">
+              Инструмент <kbd>J</kbd>: клик по трассе ставит трибуну, пост маршала,
+              здание, mix zone или парковку.
+            </p>
+            {trackside.length === 0 ? (
+              <p className="corner-empty">Объектов у трассы пока нет.</p>
+            ) : (
+              <div className="kerb-list">
+                {trackside.map((object, i) => {
+                  const spec =
+                    TRACKSIDE_KINDS.find((t) => t.value === object.kind) ??
+                    TRACKSIDE_KINDS[0];
+                  return (
+                    <div
+                      key={object.id}
+                      className={`kerb-row${selectedTracksideObjectId === object.id ? " selected" : ""}`}
+                      onClick={() => {
+                        selectTracksideObject(object.id);
+                        if (object.s !== undefined) focusDistance(object.s);
+                        else if (object.lat !== undefined && object.lon !== undefined) {
+                          getMap()?.easeTo({
+                            center: [object.lon, object.lat],
+                            duration: 450,
+                          });
+                        }
+                      }}
+                      title="Перейти к объекту"
+                    >
+                      <div className="kerb-row-top">
+                        <span
+                          className="kerb-swatch"
+                          style={{ background: spec.color }}
+                        />
+                        <b>
+                          {spec.label} {i + 1}
+                        </b>
+                        <span className="kerb-side">
+                          {object.s !== undefined
+                            ? `${Math.round(object.s)} м`
+                            : "координаты"}
+                        </span>
+                        <button
+                          type="button"
+                          className="kerb-delete"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteTracksideObject(object.id);
+                          }}
+                          title="Удалить объект"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div
+                        className="kerb-row-controls"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <label className="field">
+                          <span className="field-label">Тип</span>
+                          <select
+                            value={object.kind}
+                            onChange={(e) =>
+                              updateTracksideObject(object.id, {
+                                kind: e.target.value as TracksideKind,
+                              })
+                            }
+                          >
+                            {TRACKSIDE_KINDS.map((t) => (
+                              <option key={t.value} value={t.value}>
+                                {t.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <NumberField
+                          label="Позиция"
+                          value={object.s ?? 0}
+                          min={0}
+                          max={Math.max(0, Math.round(analysis.profile.lengthM))}
+                          step={5}
+                          suffix="м"
+                          onChange={(s) => updateTracksideObject(object.id, { s })}
+                        />
+                        {object.kind === "stand" ? (
+                          <NumberField
+                            label="Вместимость"
+                            value={object.capacity ?? 0}
+                            min={0}
+                            max={300000}
+                            step={500}
+                            onChange={(capacity) =>
+                              updateTracksideObject(object.id, { capacity })
+                            }
+                          />
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

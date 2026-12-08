@@ -1,10 +1,12 @@
 import type { TrackAnalysis } from "../analysis/analyze";
 import {
+  buildBarriers,
   buildKerbs,
   buildRunoffs,
   buildStructures,
   buildTimingLine,
   buildTrackPolygon,
+  buildTrackside,
 } from "../geometry/trackShape";
 import { buildPitLaneLine } from "../geometry/pitLane";
 import type { TrackProject } from "../model/types";
@@ -30,7 +32,7 @@ export const EXPORT_FORMATS: ExportFormatInfo[] = [
     label: "GeoJSON",
     extension: ".geojson",
     mime: "application/geo+json",
-    description: "Трасса, поребрики, зоны вылета, сооружения и пит-лейн слоями.",
+    description: "Трасса, поребрики, зоны вылета, сооружения, барьеры, инфраструктура и пит-лейн слоями.",
     ready: true,
   },
   {
@@ -181,6 +183,35 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
               clearanceM: source.clearanceM,
             }
           : {}),
+      },
+    });
+  }
+
+  const barriersById = new Map((project.barriers ?? []).map((barrier) => [barrier.id, barrier]));
+  for (const feature of buildBarriers(stations, project.barriers ?? [], closed).features) {
+    const source = barriersById.get(String(feature.properties?.id ?? ""));
+    features.push({
+      ...feature,
+      properties: {
+        layer: "barrier",
+        ...feature.properties,
+        ...(source ? { s: source.s } : {}),
+      },
+    });
+  }
+
+  const tracksideById = new Map(
+    (project.trackside ?? []).map((object) => [object.id, object]),
+  );
+  for (const feature of buildTrackside(stations, project.trackside ?? [], closed).features) {
+    const source = tracksideById.get(String(feature.properties?.id ?? ""));
+    features.push({
+      ...feature,
+      properties: {
+        layer: "trackside",
+        ...feature.properties,
+        ...(source?.lat !== undefined ? { lat: source.lat } : {}),
+        ...(source?.lon !== undefined ? { lon: source.lon } : {}),
       },
     });
   }

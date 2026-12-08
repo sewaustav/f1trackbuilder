@@ -7,6 +7,10 @@ import {
   RACING_LINE_MODES,
   RUNOFF_SPECS,
   STRUCTURE_KINDS,
+  BARRIER_TYPES,
+  TRACKSIDE_KINDS,
+  type Barrier,
+  type BarrierType,
   type CarParams,
   type ElevationMode,
   type KerbSection,
@@ -22,6 +26,8 @@ import {
   type TrackProject,
   type TrackStructure,
   type TrackStructureKind,
+  type TracksideKind,
+  type TracksideObject,
 } from "../model/types";
 
 type JsonRecord = Record<string, unknown>;
@@ -240,6 +246,43 @@ function normalizeStructures(raw: unknown): TrackStructure[] {
     .filter((item) => item.endS !== item.startS);
 }
 
+function normalizeBarriers(raw: unknown): Barrier[] {
+  const barrierTypes = new Set<string>(BARRIER_TYPES.map((t) => t.value));
+  return array(raw)
+    .filter(isRecord)
+    .map((item) => {
+      const type: BarrierType = barrierTypes.has(item.type as string)
+        ? (item.type as BarrierType)
+        : "wall";
+      const s = Math.max(0, finite(item.s, 0));
+      const id = text(item.id, newId());
+      return { id, type, s };
+    })
+    .filter((item) => item.s >= 0);
+}
+
+const TRACKSIDE_KIND_VALUES = new Set<string>(TRACKSIDE_KINDS.map((t) => t.value));
+
+function normalizeTrackside(raw: unknown): TracksideObject[] {
+  return array(raw)
+    .filter(isRecord)
+    .map((item) => {
+      const kind: TracksideKind = TRACKSIDE_KIND_VALUES.has(item.kind as string)
+        ? (item.kind as TracksideKind)
+        : "stand";
+      const s = optionalNumber(item.s);
+      const lat = optionalNumber(item.lat);
+      const lon = optionalNumber(item.lon);
+      const capacity = optionalNumber(item.capacity);
+      const object: TracksideObject = { id: text(item.id, newId()), kind };
+      if (s !== null) object.s = Math.max(0, s);
+      if (lat !== null) object.lat = lat;
+      if (lon !== null) object.lon = lon;
+      if (capacity !== null) object.capacity = Math.max(0, capacity);
+      return object;
+    });
+}
+
 function normalizePitLane(raw: unknown): PitLane {
   if (!isRecord(raw)) return { ...DEFAULT_PIT_LANE, points: [] };
   const points = array(raw.points)
@@ -323,6 +366,8 @@ export function normalizeTrackProject(
     kerbs: normalizeKerbs(raw.kerbs),
     runoffs: normalizeRunoffs(raw.runoffs),
     structures: normalizeStructures(raw.structures),
+    barriers: normalizeBarriers(raw.barriers),
+    trackside: normalizeTrackside(raw.trackside),
     pitLane: normalizePitLane(raw.pitLane),
     lineSettings: normalizeLineSettings(raw.lineSettings),
     units: "metric",

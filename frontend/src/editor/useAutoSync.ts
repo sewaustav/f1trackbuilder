@@ -84,6 +84,8 @@ export function useAutoSync() {
         state.kerbs !== previous.kerbs ||
         state.runoffs !== previous.runoffs ||
         state.structures !== previous.structures ||
+        state.barriers !== previous.barriers ||
+        state.trackside !== previous.trackside ||
         state.pitLane !== previous.pitLane ||
         state.car !== previous.car ||
         state.lineSettings !== previous.lineSettings;

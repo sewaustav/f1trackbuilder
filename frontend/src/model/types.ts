@@ -9,10 +9,73 @@ export type Tool =
   | "runoff"
   | "structure"
   | "pit"
-  | "pitLimit";
+  | "pitLimit"
+  | "barrier"
+  | "trackside";
 
 export type PointType = "smooth" | "corner" | "kink";
 export type ElevationMode = "terrain" | "manual" | "relative";
+
+/** Barrier placement kinds used while designing a closed circuit. */
+export type BarrierType = "wall" | "tire" | "tp";
+
+export interface Barrier {
+  id: string;
+  type: BarrierType;
+  /** Distance along the centerline from the start, meters. */
+  s: number;
+}
+
+export const BARRIER_TYPES: { value: BarrierType; label: string }[] = [
+  { value: "wall", label: "Бетонная стена" },
+  { value: "tire", label: "Шины" },
+  { value: "tp", label: "Временный барьер" },
+];
+
+export const BARRIER_SPECS: Record<
+  BarrierType,
+  { label: string; color: string; description: string }
+> = {
+  wall: {
+    label: "Бетонная стена",
+    color: "#dc2626",
+    description: "Неподвижный барьер: сужает траекторию на дизайн-этапе.",
+  },
+  tire: {
+    label: "Шины",
+    color: "#facc15",
+    description: "Скользящие барьеры из шин, мягче бетона, удобны для отработки.",
+  },
+  tp: {
+    label: "Временный барьер",
+    color: "#38bdf8",
+    description: "Транспортировочный/временный барьер для расстановки трасс.",
+  },
+};
+
+/** Trackside infrastructure kinds. */
+export type TracksideKind = "stand" | "marshalPost" | "building" | "mixZone" | "parking";
+
+export const TRACKSIDE_KINDS: { value: TracksideKind; label: string; color: string }[] = [
+  { value: "stand", label: "Трибуна", color: "#38bdf8" },
+  { value: "marshalPost", label: "Пост маршала", color: "#facc15" },
+  { value: "building", label: "Здание", color: "#a78bfa" },
+  { value: "mixZone", label: "Mix zone", color: "#fb923c" },
+  { value: "parking", label: "Парковка", color: "#94a3b8" },
+];
+
+/** Trackside content placed around the track: stands, marshal posts, buildings, mix zones. */
+export interface TracksideObject {
+  id: string;
+  kind: TracksideKind;
+  /** Distance along the centerline, meters (stands / marshal posts / zones). */
+  s?: number;
+  /** Absolute placement for buildings and mix zones. */
+  lat?: number;
+  lon?: number;
+  /** Stands capacity in spectators. */
+  capacity?: number;
+}
 
 /**
  * Kerb catalogue. FIA-style naming is intentionally broad: from flat painted
@@ -336,6 +399,10 @@ export interface TrackProject {
   lineSettings?: RacingLineSettings;
   units: "metric";
   view?: { center: [number, number]; zoom: number };
+  /** Design-time barrier placements along the centerline. */
+  barriers?: Barrier[];
+  /** Trackside infrastructure placed around the track. */
+  trackside?: TracksideObject[];
 }
 
 export interface LatLon {

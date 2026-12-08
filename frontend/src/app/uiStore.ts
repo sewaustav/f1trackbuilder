@@ -1,9 +1,11 @@
 import { create } from "zustand";
 
 import type {
+  BarrierType,
   KerbType,
   RunOffType,
   TrackStructureKind,
+  TracksideKind,
 } from "../model/types";
 
 export type BaseLayer = "street" | "satellite";
@@ -21,6 +23,8 @@ interface UiStore {
   kerbType: KerbType;
   runoffType: RunOffType;
   structureKind: TrackStructureKind;
+  barrierType: BarrierType;
+  tracksideKind: TracksideKind;
   notice: string | null;
   setBaseLayer: (layer: BaseLayer) => void;
   toggleRacingLine: () => void;
@@ -36,6 +40,8 @@ interface UiStore {
   setKerbType: (type: KerbType) => void;
   setRunoffType: (type: RunOffType) => void;
   setStructureKind: (kind: TrackStructureKind) => void;
+  setBarrierType: (type: BarrierType) => void;
+  setTracksideKind: (kind: TracksideKind) => void;
   showNotice: (message: string) => void;
   clearNotice: () => void;
 }
@@ -53,6 +59,8 @@ interface PersistedUi {
   kerbType?: KerbType;
   runoffType?: RunOffType;
   structureKind?: TrackStructureKind;
+  barrierType?: BarrierType;
+  tracksideKind?: TracksideKind;
 }
 
 function loadPersisted(): PersistedUi {
@@ -83,6 +91,8 @@ function persist(state: UiStore) {
         kerbType: state.kerbType,
         runoffType: state.runoffType,
         structureKind: state.structureKind,
+        barrierType: state.barrierType,
+        tracksideKind: state.tracksideKind,
       }),
     );
   } catch {
@@ -117,6 +127,8 @@ export const useUiStore = create<UiStore>((set) => {
     kerbType: persisted.kerbType ?? "painted",
     runoffType: persisted.runoffType ?? "asphalt",
     structureKind: persisted.structureKind ?? "bridge",
+    barrierType: persisted.barrierType ?? "wall",
+    tracksideKind: persisted.tracksideKind ?? "stand",
     notice: null,
     setBaseLayer: (baseLayer) => set({ baseLayer }),
     toggleRacingLine: () =>
@@ -145,6 +157,8 @@ export const useUiStore = create<UiStore>((set) => {
     setKerbType: (kerbType) => update({ kerbType }),
     setRunoffType: (runoffType) => update({ runoffType }),
     setStructureKind: (structureKind) => update({ structureKind }),
+    setBarrierType: (barrierType) => update({ barrierType }),
+    setTracksideKind: (tracksideKind) => update({ tracksideKind }),
     showNotice: (notice) => {
       window.clearTimeout(noticeTimer);
       set({ notice });

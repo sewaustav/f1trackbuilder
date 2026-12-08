@@ -119,4 +119,48 @@ describe("importTrackFromGeoJson", () => {
     expect(normalized.points[0].widthM).toBe(60);
     expect(normalized.points[1].bankingDeg).toBe(60);
   });
+
+  it("keeps design-time barriers and trackside objects on the normalized project", () => {
+    const normalized = normalizeTrackProject({
+      name: "P2",
+      closed: true,
+      points,
+      barriers: [
+        { id: "b1", type: "wall", s: 12 },
+        { id: "b2", type: "tp", s: 34.5 },
+      ],
+      trackside: [
+        { id: "t1", kind: "stand", s: 45, capacity: 8000 },
+        { id: "t2", kind: "building", lat: 47.5785, lon: 19.042 },
+      ],
+    });
+
+    expect(normalized.barriers).toEqual([
+      { id: "b1", type: "wall", s: 12 },
+      { id: "b2", type: "tp", s: 34.5 },
+    ]);
+    expect(normalized.trackside).toHaveLength(2);
+    expect(normalized.trackside?.[0]).toEqual({
+      id: "t1",
+      kind: "stand",
+      s: 45,
+      capacity: 8000,
+    });
+    expect(normalized.trackside?.[1]?.lat).toBe(47.5785);
+    expect(normalized.trackside?.[1]?.lon).toBe(19.042);
+  });
+
+  it("falls back to safe defaults for invalid barriers", () => {
+    const normalized = normalizeTrackProject({
+      name: "P2 invalid",
+      closed: false,
+      points,
+      barriers: [{ id: "b1", type: "mystery", s: -3 }],
+      trackside: [{ id: "t1", kind: "unknown", capacity: -5 }],
+    });
+
+    expect(normalized.barriers).toEqual([{ id: expect.any(String), type: "wall", s: 0 }]);
+    expect(normalized.trackside?.[0]?.kind).toBe("stand");
+    expect(normalized.trackside?.[0]?.capacity).toBe(0);
+  });
 });

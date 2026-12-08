@@ -4,6 +4,7 @@ import {
   DEFAULT_CAR,
   DEFAULT_LINE_SETTINGS,
   DEFAULT_PIT_LANE,
+  type Barrier,
   type CarParams,
   type KerbSection,
   type PitLane,
@@ -16,6 +17,7 @@ import {
   type TrackPoint,
   type TrackProject,
   type TrackStructure,
+  type TracksideObject,
 } from "../model/types";
 import { closestInsert } from "../geometry/spline";
 import { getMapView } from "../map/mapRef";
@@ -28,6 +30,8 @@ interface Snapshot {
   kerbs: KerbSection[];
   runoffs: RunOffSection[];
   structures: TrackStructure[];
+  barriers: Barrier[];
+  trackside: TracksideObject[];
   pitLane: PitLane;
 }
 
@@ -41,11 +45,15 @@ interface ProjectStore {
   kerbs: KerbSection[];
   runoffs: RunOffSection[];
   structures: TrackStructure[];
+  barriers: Barrier[];
+  trackside: TracksideObject[];
   pitLane: PitLane;
   lineSettings: RacingLineSettings;
   selectedKerbId: string | null;
   selectedRunoffId: string | null;
   selectedStructureId: string | null;
+  selectedBarrierId: string | null;
+  selectedTracksideObjectId: string | null;
   name: string;
   projectID: string;
   revision: number | null;
@@ -92,6 +100,14 @@ interface ProjectStore {
   updateStructure: (id: string, patch: Partial<Omit<TrackStructure, "id">>) => void;
   deleteStructure: (id: string) => void;
   selectStructure: (id: string | null) => void;
+  addBarrier: (barrier: Omit<Barrier, "id">) => string;
+  updateBarrier: (id: string, patch: Partial<Omit<Barrier, "id">>) => void;
+  deleteBarrier: (id: string) => void;
+  selectBarrier: (id: string | null) => void;
+  addTracksideObject: (object: Omit<TracksideObject, "id">) => string;
+  updateTracksideObject: (id: string, patch: Partial<Omit<TracksideObject, "id">>) => void;
+  deleteTracksideObject: (id: string) => void;
+  selectTracksideObject: (id: string | null) => void;
   addPitPoint: (lat: number, lon: number) => void;
   removeLastPitPoint: () => void;
   clearPitLane: () => void;
@@ -152,6 +168,8 @@ function snapshot(
     | "kerbs"
     | "runoffs"
     | "structures"
+    | "barriers"
+    | "trackside"
     | "pitLane"
   >,
 ): Snapshot {
@@ -163,6 +181,8 @@ function snapshot(
     kerbs: state.kerbs.map((k) => ({ ...k })),
     runoffs: state.runoffs.map((r) => ({ ...r })),
     structures: state.structures.map((s) => ({ ...s })),
+    barriers: state.barriers.map((b) => ({ ...b })),
+    trackside: state.trackside.map((o) => ({ ...o })),
     pitLane: clonePitLane(state.pitLane),
   };
 }
@@ -183,11 +203,15 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   kerbs: [],
   runoffs: [],
   structures: [],
+  barriers: [],
+  trackside: [],
   pitLane: clonePitLane(DEFAULT_PIT_LANE),
   lineSettings: { ...DEFAULT_LINE_SETTINGS },
   selectedKerbId: null,
   selectedRunoffId: null,
   selectedStructureId: null,
+  selectedBarrierId: null,
+  selectedTracksideObjectId: null,
   name: "Новая трасса",
   projectID: newProjectID(),
   revision: null,
@@ -384,6 +408,73 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
 
   selectStructure: (selectedStructureId) => set({ selectedStructureId }),
 
+  addBarrier: (barrier) => {
+    const state = get();
+    const section: Barrier = { ...barrier, id: crypto.randomUUID() };
+    set(
+      withHistory(state, {
+        barriers: [...state.barriers, section],
+        selectedBarrierId: section.id,
+      }) as Partial<ProjectStore>,
+    );
+    return section.id;
+  },
+
+  updateBarrier: (id, patch) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        barriers: state.barriers.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  deleteBarrier: (id) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        barriers: state.barriers.filter((b) => b.id !== id),
+        selectedBarrierId: state.selectedBarrierId === id ? null : state.selectedBarrierId,
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  selectBarrier: (selectedBarrierId) => set({ selectedBarrierId }),
+
+  addTracksideObject: (object) => {
+    const state = get();
+    const section: TracksideObject = { ...object, id: crypto.randomUUID() };
+    set(
+      withHistory(state, {
+        trackside: [...state.trackside, section],
+        selectedTracksideObjectId: section.id,
+      }) as Partial<ProjectStore>,
+    );
+    return section.id;
+  },
+
+  updateTracksideObject: (id, patch) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        trackside: state.trackside.map((o) => (o.id === id ? { ...o, ...patch } : o)),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  deleteTracksideObject: (id) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        trackside: state.trackside.filter((o) => o.id !== id),
+        selectedTracksideObjectId:
+          state.selectedTracksideObjectId === id ? null : state.selectedTracksideObjectId,
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  selectTracksideObject: (selectedTracksideObjectId) => set({ selectedTracksideObjectId }),
+
   addPitPoint: (lat, lon) => {
     const state = get();
     const point = { id: crypto.randomUUID(), lat, lon };
@@ -529,10 +620,14 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       kerbs: prev.kerbs,
       runoffs: prev.runoffs,
       structures: prev.structures,
+      barriers: prev.barriers,
+      trackside: prev.trackside,
       pitLane: clonePitLane(prev.pitLane),
       selectedKerbId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
+      selectedBarrierId: null,
+      selectedTracksideObjectId: null,
       history: state.history.slice(0, -1),
       future: [snapshot(state), ...state.future].slice(0, HISTORY_LIMIT),
       selectedPointId: null,
@@ -551,10 +646,14 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       kerbs: next.kerbs,
       runoffs: next.runoffs,
       structures: next.structures,
+      barriers: next.barriers,
+      trackside: next.trackside,
       pitLane: clonePitLane(next.pitLane),
       selectedKerbId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
+      selectedBarrierId: null,
+      selectedTracksideObjectId: null,
       history: [...state.history, snapshot(state)].slice(-HISTORY_LIMIT),
       future: state.future.slice(1),
       selectedPointId: null,
@@ -570,11 +669,15 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       kerbs: [],
       runoffs: [],
       structures: [],
+      barriers: [],
+      trackside: [],
       pitLane: clonePitLane(DEFAULT_PIT_LANE),
       lineSettings: { ...DEFAULT_LINE_SETTINGS },
       selectedKerbId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
+      selectedBarrierId: null,
+      selectedTracksideObjectId: null,
       selectedPointId: null,
       name: "Новая трасса",
       projectID: newProjectID(),
@@ -611,6 +714,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       structures: (project.structures ?? []).map((structure) => ({
         ...structure,
       })),
+      barriers: (project.barriers ?? []).map((barrier) => ({ ...barrier })),
+      trackside: (project.trackside ?? []).map((object) => ({ ...object })),
       pitLane: clonePitLane(project.pitLane ?? DEFAULT_PIT_LANE),
       lineSettings: { ...DEFAULT_LINE_SETTINGS, ...project.lineSettings },
       car: { ...DEFAULT_CAR, ...project.car },
@@ -642,6 +747,8 @@ export function selectTrackProject(state: ProjectStore): TrackProject {
     kerbs: state.kerbs,
     runoffs: state.runoffs,
     structures: state.structures,
+    barriers: state.barriers,
+    trackside: state.trackside,
     pitLane: state.pitLane,
     lineSettings: state.lineSettings,
     units: "metric",

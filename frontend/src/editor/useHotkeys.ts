@@ -57,6 +57,12 @@ export function useHotkeys() {
         case "t":
           if (store.points.length >= 2) store.setTool("structure");
           return;
+        case "n":
+          if (store.closed) store.setTool("barrier");
+          return;
+        case "j":
+          if (store.points.length >= 2) store.setTool("trackside");
+          return;
         case "l":
           if (store.points.length >= 2) store.setTool("pit");
           return;
@@ -87,6 +93,8 @@ export function useHotkeys() {
           store.selectKerb(null);
           store.selectRunoff(null);
           store.selectStructure(null);
+          store.selectBarrier(null);
+          store.selectTracksideObject(null);
           return;
         default:
           break;
@@ -98,6 +106,10 @@ export function useHotkeys() {
         else if (store.selectedRunoffId) store.deleteRunoff(store.selectedRunoffId);
         else if (store.selectedStructureId) {
           store.deleteStructure(store.selectedStructureId);
+        } else if (store.selectedBarrierId) {
+          store.deleteBarrier(store.selectedBarrierId);
+        } else if (store.selectedTracksideObjectId) {
+          store.deleteTracksideObject(store.selectedTracksideObjectId);
         }
         return;
       }

@@ -17,6 +17,8 @@ import {
   buildTimingMarkers,
   buildTrackPolygon,
   buildTrackSegments,
+  buildBarriers,
+  buildTrackside,
   type ShapeStation,
 } from "../geometry/trackShape";
 import {
@@ -59,6 +61,8 @@ const RUNOFF_SOURCE = "runoffs";
 const STRUCTURE_SOURCE = "structures";
 const PIT_SOURCE = "pit-lane";
 const PIT_LIMITER_SOURCE = "pit-limiter";
+const BARRIER_SOURCE = "barriers";
+const TRACKSIDE_SOURCE = "trackside";
 
 const OVERLAY_LAYERS = [
   "elevation-fill",
@@ -143,6 +147,8 @@ export function MapView() {
   const kerbs = useProjectStore((s) => s.kerbs);
   const runoffs = useProjectStore((s) => s.runoffs);
   const structures = useProjectStore((s) => s.structures);
+  const barriers = useProjectStore((s) => s.barriers);
+  const trackside = useProjectStore((s) => s.trackside);
   const pitLane = useProjectStore((s) => s.pitLane);
   const selectedKerbId = useProjectStore((s) => s.selectedKerbId);
   const selectedRunoffId = useProjectStore((s) => s.selectedRunoffId);
@@ -172,6 +178,8 @@ export function MapView() {
       kerbs: buildKerbs(stations, kerbs, closed),
       runoffs: buildRunoffs(stations, runoffs, closed),
       structures: buildStructures(stations, structures, closed),
+      barriers: buildBarriers(stations, barriers, closed),
+      trackside: buildTrackside(stations, trackside, closed),
       startLine: buildTimingLine(stations, closed, startS),
       finishLine: buildTimingLine(stations, closed, finishS),
       timingMarkers: buildTimingMarkers(stations, closed, startS, finishS),
@@ -186,6 +194,8 @@ export function MapView() {
     kerbs,
     runoffs,
     structures,
+    barriers,
+    trackside,
     pitLane,
   ]);
 
@@ -257,6 +267,8 @@ export function MapView() {
       map.addSource(STRUCTURE_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(PIT_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(PIT_LIMITER_SOURCE, { type: "geojson", data: emptyCollection() });
+      map.addSource(BARRIER_SOURCE, { type: "geojson", data: emptyCollection() });
+      map.addSource(TRACKSIDE_SOURCE, { type: "geojson", data: emptyCollection() });
 
       map.addLayer({
         id: "track-surface",
@@ -632,6 +644,50 @@ export function MapView() {
         },
       });
       map.addLayer({
+        id: "barriers",
+        type: "circle",
+        source: BARRIER_SOURCE,
+        paint: {
+          "circle-radius": 6,
+          "circle-color": [
+            "match",
+            ["get", "type"],
+            "wall",
+            "#dc2626",
+            "tire",
+            "#facc15",
+            "tp",
+            "#38bdf8",
+            "#e10600",
+          ],
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#ffffff",
+        },
+      });
+      map.addLayer({
+        id: "trackside",
+        type: "circle",
+        source: TRACKSIDE_SOURCE,
+        paint: {
+          "circle-radius": 5,
+          "circle-color": [
+            "match",
+            ["get", "kind"],
+            "stand",
+            "#38bdf8",
+            "marshalPost",
+            "#facc15",
+            "building",
+            "#a78bfa",
+            "mixZone",
+            "#fb923c",
+            "#94a3b8",
+          ],
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#ffffff",
+        },
+      });
+      map.addLayer({
         id: "start-line-base",
         type: "line",
         source: START_SOURCE,
@@ -838,6 +894,51 @@ export function MapView() {
         }
         return;
       }
+      if (state.tool === "barrier") {
+        if (!state.closed) {
+          useUiStore.getState().showNotice("Барьеры ставятся на замкнутой трассе");
+          return;
+        }
+        const stations = analysisRef.current.profile.stations;
+        const count = state.closed && stations.length > 1 ? stations.length - 1 : stations.length;
+        const found = nearestStation(stations, count, e.lngLat.lat, e.lngLat.lng);
+        if (!found || count < 2) {
+          useUiStore.getState().showNotice("Сначала поставь хотя бы две точки");
+          return;
+        }
+        const projected = map.project([found.station.lon, found.station.lat]);
+        if (Math.hypot(projected.x - e.point.x, projected.y - e.point.y) > 48) {
+          useUiStore.getState().showNotice("Кликни по трассе, чтобы поставить барьер");
+          return;
+        }
+        state.addBarrier({ type: useUiStore.getState().barrierType, s: found.station.s });
+        useUiStore.getState().showNotice(`Барьер: ${Math.round(found.station.s)} м`);
+        return;
+      }
+      if (state.tool === "trackside") {
+        const stations = analysisRef.current.profile.stations;
+        const count = state.closed && stations.length > 1 ? stations.length - 1 : stations.length;
+        const found = nearestStation(stations, count, e.lngLat.lat, e.lngLat.lng);
+        if (!found || count < 2) {
+          useUiStore.getState().showNotice("Сначала поставь хотя бы две точки");
+          return;
+        }
+        const projected = map.project([found.station.lon, found.station.lat]);
+        if (Math.hypot(projected.x - e.point.x, projected.y - e.point.y) > 48) {
+          useUiStore.getState().showNotice("Кликни по трассе, чтобы разместить объект");
+          return;
+        }
+        const kind = useUiStore.getState().tracksideKind;
+        state.addTracksideObject({
+          kind,
+          s: found.station.s,
+          ...(kind === "stand" ? { capacity: 5000 } : {}),
+        });
+        useUiStore
+          .getState()
+          .showNotice(`Инфраструктура: ${Math.round(found.station.s)} м`);
+        return;
+      }
       if (
         state.tool === "kerb" ||
         state.tool === "runoff" ||
@@ -957,6 +1058,8 @@ export function MapView() {
           state.selectPoint(null);
           state.selectRunoff(null);
           state.selectStructure(null);
+          state.selectBarrier(null);
+          state.selectTracksideObject(null);
           return;
         }
         const runoffHits = map.queryRenderedFeatures(e.point, {
@@ -967,6 +1070,8 @@ export function MapView() {
           state.selectPoint(null);
           state.selectKerb(null);
           state.selectStructure(null);
+          state.selectBarrier(null);
+          state.selectTracksideObject(null);
           return;
         }
         const structureHits = map.queryRenderedFeatures(e.point, {
@@ -977,12 +1082,40 @@ export function MapView() {
           state.selectPoint(null);
           state.selectKerb(null);
           state.selectRunoff(null);
+          state.selectBarrier(null);
+          state.selectTracksideObject(null);
+          return;
+        }
+        const barrierHits = map.queryRenderedFeatures(e.point, {
+          layers: ["barriers"],
+        });
+        if (barrierHits.length) {
+          state.selectBarrier(String(barrierHits[0].properties?.id ?? ""));
+          state.selectPoint(null);
+          state.selectKerb(null);
+          state.selectRunoff(null);
+          state.selectStructure(null);
+          state.selectTracksideObject(null);
+          return;
+        }
+        const tracksideHits = map.queryRenderedFeatures(e.point, {
+          layers: ["trackside"],
+        });
+        if (tracksideHits.length) {
+          state.selectTracksideObject(String(tracksideHits[0].properties?.id ?? ""));
+          state.selectPoint(null);
+          state.selectKerb(null);
+          state.selectRunoff(null);
+          state.selectStructure(null);
+          state.selectBarrier(null);
           return;
         }
         state.selectPoint(null);
         state.selectKerb(null);
         state.selectRunoff(null);
         state.selectStructure(null);
+        state.selectBarrier(null);
+        state.selectTracksideObject(null);
       }
     });
 
@@ -1155,6 +1288,12 @@ export function MapView() {
     );
     (map.getSource(STRUCTURE_SOURCE) as GeoJSONSource | undefined)?.setData(
       sources.structures,
+    );
+    (map.getSource(BARRIER_SOURCE) as GeoJSONSource | undefined)?.setData(
+      sources.barriers,
+    );
+    (map.getSource(TRACKSIDE_SOURCE) as GeoJSONSource | undefined)?.setData(
+      sources.trackside,
     );
     (map.getSource(PIT_SOURCE) as GeoJSONSource | undefined)?.setData(
       sources.pitLine,
