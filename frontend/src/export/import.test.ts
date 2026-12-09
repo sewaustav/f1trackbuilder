@@ -262,6 +262,47 @@ describe("importTrackFromGeoJson", () => {
     });
   });
 
+  it("accepts polygons with more than three vertices and barrier chains", () => {
+    const normalized = normalizeTrackProject({
+      name: "P2 polygons",
+      closed: false,
+      points,
+      barriers: [
+        {
+          id: "b1",
+          type: "tecpro",
+          points: [
+            { lat: 47.578, lon: 19.04 },
+            { lat: 47.5781, lon: 19.0405 },
+            { lat: 47.5782, lon: 19.041 },
+            { lat: 47.5783, lon: 19.0415 },
+          ],
+        },
+      ],
+      trackside: [
+        {
+          id: "t1",
+          kind: "stand",
+          capacity: 12000,
+          points: [
+            { lat: 47.5785, lon: 19.042 },
+            { lat: 47.5786, lon: 19.0425 },
+            { lat: 47.5787, lon: 19.043 },
+            { lat: 47.5788, lon: 19.0435 },
+            { lat: 47.5789, lon: 19.044 },
+          ],
+        },
+      ],
+    });
+
+    expect(normalized.barriers).toHaveLength(1);
+    expect(normalized.barriers?.[0]?.points).toHaveLength(4);
+    expect(normalized.trackside).toHaveLength(1);
+    expect(normalized.trackside?.[0]?.kind).toBe("stand");
+    expect(normalized.trackside?.[0]?.capacity).toBe(12000);
+    expect(normalized.trackside?.[0]?.points).toHaveLength(5);
+  });
+
   it("migrates legacy single-side run-offs to independent left/right sides", () => {
     const normalized = normalizeTrackProject({
       name: "Runoffs",

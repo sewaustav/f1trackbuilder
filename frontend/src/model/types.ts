@@ -59,6 +59,9 @@ export const MIN_BARRIER_POINTS = 2;
 /** A trackside polygon needs at least three outline vertices. */
 export const MIN_TRACKSIDE_POINTS = 3;
 
+/** Upper guard for a trackside polygon; complex buildings can use many vertices. */
+export const MAX_TRACKSIDE_POINTS = 128;
+
 /** Trackside infrastructure kinds. All of them are drawn as polygons. */
 export type TracksideKind =
   | "stand"

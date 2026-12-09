@@ -34,6 +34,7 @@ import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
 import { useUiStore } from "../app/uiStore";
 import {
   DEFAULT_STRUCTURE_CLEARANCE,
+  MAX_TRACKSIDE_POINTS,
   MIN_TRACKSIDE_POINTS,
   RUNOFF_SPECS,
   tracksideHasCapacity,
@@ -97,6 +98,37 @@ function draftLine(coordinates: [number, number][]): FeatureCollection<LineStrin
   };
 }
 
+/**
+ * Draft outline plus vertex markers. The first vertex is flagged so the map can
+ * highlight it as the click target that closes the polygon.
+ */
+function tracksideDraftCollection(
+  points: { lat: number; lon: number }[],
+): FeatureCollection {
+  if (points.length === 0) return { type: "FeatureCollection", features: [] };
+  return {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "LineString",
+          coordinates: points.map((p) => [p.lon, p.lat] as [number, number]),
+        },
+      },
+      ...points.map((point, index) => ({
+        type: "Feature" as const,
+        properties: { first: index === 0 },
+        geometry: {
+          type: "Point" as const,
+          coordinates: [point.lon, point.lat] as [number, number],
+        },
+      })),
+    ],
+  };
+}
+
 function polygonFeature(coords: [number, number][]): FeatureCollection<Polygon> {
   if (coords.length < 4) return emptyCollection() as FeatureCollection<Polygon>;
   return {
@@ -130,7 +162,7 @@ function nearestStation(
   return { station: best, distanceM: bestDistance };
 }
 
-/** Clicks closer than this to any draft vertex close the trackside ring. */
+/** Clicks closer than this to the first draft vertex close the trackside ring. */
 const TRACKSIDE_CLOSE_M = 30;
 
 /**
@@ -217,6 +249,7 @@ export function MapView() {
   const showElevation = useUiStore((s) => s.showElevation);
   const showBanking = useUiStore((s) => s.showBanking);
   const tracksideDraft = useUiStore((s) => s.tracksideDraft);
+  const barrierDraft = useUiStore((s) => s.barrierDraft);
 
   const analysis = useTrackAnalysis();
   const analysisRef = useRef(analysis);
@@ -237,9 +270,7 @@ export function MapView() {
       structures: buildStructures(stations, structures, closed),
       barriers: buildBarriers(barriers),
       trackside: buildTrackside(trackside),
-      tracksideDraft: draftLine(
-        tracksideDraft.map((p) => [p.lon, p.lat] as [number, number]),
-      ),
+      tracksideDraft: tracksideDraftCollection(tracksideDraft),
       startLine: buildTimingLine(stations, closed, startS),
       finishLine: buildTimingLine(stations, closed, finishS),
       timingMarkers: buildTimingMarkers(stations, closed, startS, finishS),
@@ -795,8 +826,21 @@ export function MapView() {
         id: "trackside-draft",
         type: "line",
         source: TRACKSIDE_DRAFT_SOURCE,
+        filter: ["==", ["geometry-type"], "LineString"],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": "#22d3ee", "line-width": 2, "line-dasharray": [4, 3] },
+      });
+      map.addLayer({
+        id: "trackside-draft-points",
+        type: "circle",
+        source: TRACKSIDE_DRAFT_SOURCE,
+        filter: ["==", ["geometry-type"], "Point"],
+        paint: {
+          "circle-radius": ["case", ["get", "first"], 7, 4],
+          "circle-color": ["case", ["get", "first"], "#22d3ee", "#ffffff"],
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#0b0d10",
+        },
       });
       map.addLayer({
         id: "start-line-base",
@@ -1009,31 +1053,27 @@ export function MapView() {
         const ui = useUiStore.getState();
         const snapped = snapOffTrack(analysisRef.current, e.lngLat.lat, e.lngLat.lng);
         const point = snapped ?? { lat: e.lngLat.lat, lon: e.lngLat.lng };
-        const draftStart = ui.barrierDraftStart;
-        if (draftStart) {
-          state.addBarrier({
-            type: ui.barrierType,
-            points: [
-              { lat: draftStart.lat, lon: draftStart.lon },
-              { lat: point.lat, lon: point.lon },
-            ],
-          });
-          ui.setBarrierDraftStart(null);
-          ui.showNotice("Барьер-линия поставлена. Кликни ещё раз, чтобы добавить следующий.");
-        } else {
-          ui.setBarrierDraftStart({ lat: point.lat, lon: point.lon });
-          ui.showNotice("Барьер: кликни вторую точку линии…");
-        }
+        const draft = ui.barrierDraft;
+        const last = draft[draft.length - 1];
+        if (last && haversineM(last, point) < 1) return;
+        ui.addBarrierDraftPoint(point);
+        ui.showNotice(
+          draft.length === 0
+            ? "Барьер: кликни следующую точку. Enter — завершить цепочку."
+            : `Барьер: ${draft.length + 1} точек. Кликай дальше или Enter — завершить.`,
+        );
         return;
       }
       if (state.tool === "trackside") {
         const ui = useUiStore.getState();
         const draft = ui.tracksideDraft;
         const candidate = { lat: e.lngLat.lat, lon: e.lngLat.lng };
-        const closeToDraft =
+        const first = draft[0];
+        const closeToFirst =
           draft.length >= MIN_TRACKSIDE_POINTS &&
-          draft.some((p) => haversineM(p, candidate) < TRACKSIDE_CLOSE_M);
-        if (closeToDraft) {
+          first !== undefined &&
+          haversineM(first, candidate) < TRACKSIDE_CLOSE_M;
+        if (closeToFirst) {
           const ring = [...draft];
           if (ring.length > 1 && haversineM(ring[ring.length - 1], candidate) < 1) {
             ring.pop();
@@ -1050,9 +1090,16 @@ export function MapView() {
             .showNotice("Объект поставлен. Кликни по карте, чтобы нарисовать следующий.");
           return;
         }
-        if (draft.length < 8) {
-          ui.addTracksideDraftPoint(candidate);
+        if (draft.length >= MAX_TRACKSIDE_POINTS) {
+          ui.showNotice(
+            `Максимум ${MAX_TRACKSIDE_POINTS} вершин. Замкни контур кликом по первой вершине или Enter.`,
+          );
+          return;
         }
+        ui.addTracksideDraftPoint(candidate);
+        ui.showNotice(
+          `Вершин: ${draft.length + 1}. Замкни контур кликом по первой вершине или Enter.`,
+        );
         return;
       }
       if (
@@ -1290,8 +1337,8 @@ export function MapView() {
 
       if (state.tool === "barrier") {
         const ui = useUiStore.getState();
-        const draftStart = ui.barrierDraftStart;
-        if (draftStart) {
+        const draft = ui.barrierDraft;
+        if (draft.length > 0) {
           const source = map.getSource(DRAFT_SOURCE) as GeoJSONSource | undefined;
           source?.setData({
             type: "FeatureCollection",
@@ -1302,8 +1349,8 @@ export function MapView() {
                 geometry: {
                   type: "LineString",
                   coordinates: [
-                    [draftStart.lon, draftStart.lat],
-                    [e.lngLat.lng, e.lngLat.lat],
+                    ...draft.map((p) => [p.lon, p.lat] as [number, number]),
+                    [e.lngLat.lng, e.lngLat.lat] as [number, number],
                   ],
                 },
               },
@@ -1332,6 +1379,14 @@ export function MapView() {
                   ],
                 },
               },
+              ...draft.map((p, i) => ({
+                type: "Feature" as const,
+                properties: { first: i === 0 },
+                geometry: {
+                  type: "Point" as const,
+                  coordinates: [p.lon, p.lat] as [number, number],
+                },
+              })),
             ],
           });
         }
@@ -1532,7 +1587,11 @@ export function MapView() {
     if (!ready) return;
     const map = mapRef.current;
     if (!map) return;
-    if (closed || tool !== "draw") {
+    if (tool === "barrier") {
+      (map.getSource(DRAFT_SOURCE) as GeoJSONSource | undefined)?.setData(
+        draftLine(barrierDraft.map((p) => [p.lon, p.lat] as [number, number])),
+      );
+    } else if (closed || tool !== "draw") {
       (map.getSource(DRAFT_SOURCE) as GeoJSONSource | undefined)?.setData(
         emptyCollection(),
       );
@@ -1543,7 +1602,7 @@ export function MapView() {
         emptyCollection(),
       );
     }
-  }, [ready, closed, tool]);
+  }, [ready, closed, tool, barrierDraft]);
 
   useEffect(() => {
     if (!ready) return;

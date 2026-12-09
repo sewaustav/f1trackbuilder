@@ -4,6 +4,8 @@ import { useUiStore } from "../app/uiStore";
 import {
   BARRIER_SPECS,
   BARRIER_TYPES,
+  MIN_BARRIER_POINTS,
+  MIN_TRACKSIDE_POINTS,
   TRACKSIDE_KINDS,
   tracksideHasCapacity,
   tracksideKindSpec,
@@ -12,10 +14,6 @@ import {
   type TracksideKind,
 } from "../model/types";
 import { NumberField } from "./NumberField";
-
-function coordText(lat: number, lon: number): string {
-  return `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
-}
 
 export function BarrierPlacementSection() {
   const barriers = useProjectStore((s) => s.barriers);
@@ -27,19 +25,32 @@ export function BarrierPlacementSection() {
   const setTool = useProjectStore((s) => s.setTool);
   const barrierType = useUiStore((s) => s.barrierType);
   const setBarrierType = useUiStore((s) => s.setBarrierType);
+  const barrierDraft = useUiStore((s) => s.barrierDraft);
+  const clearBarrierDraft = useUiStore((s) => s.clearBarrierDraft);
+  const collapsePanels = useUiStore((s) => s.collapsePanels);
+  const addBarrier = useProjectStore((s) => s.addBarrier);
   const showNotice = useUiStore((s) => s.showNotice);
 
-  const focusBarrier = (barrier: Barrier) => {
-    const first = barrier.points[0];
-    const second = barrier.points[1];
-    if (!first || !second) return;
-    getMap()?.easeTo({
-      center: [
-        (first.lon + second.lon) / 2,
-        (first.lat + second.lat) / 2,
-      ],
-      duration: 450,
+  const finishBarrier = () => {
+    if (barrierDraft.length < MIN_BARRIER_POINTS) {
+      showNotice("Для барьера нужно минимум две точки");
+      return;
+    }
+    addBarrier({
+      type: barrierType,
+      points: barrierDraft.map((point) => ({ ...point })),
     });
+    clearBarrierDraft();
+    showNotice("Барьер завершён. Кликни по карте, чтобы начать новый.");
+  };
+
+  const focusBarrier = (barrier: Barrier) => {
+    if (barrier.points.length === 0) return;
+    const lat =
+      barrier.points.reduce((sum, point) => sum + point.lat, 0) / barrier.points.length;
+    const lon =
+      barrier.points.reduce((sum, point) => sum + point.lon, 0) / barrier.points.length;
+    getMap()?.easeTo({ center: [lon, lat], duration: 450 });
   };
 
   return (
@@ -64,23 +75,35 @@ export function BarrierPlacementSection() {
           className={`ghost-button place-button${tool === "barrier" ? " active" : ""}`}
           onClick={() => {
             setTool("barrier");
-            showNotice("Кликни в любом месте карты, чтобы поставить барьер");
+            collapsePanels();
+            showNotice(
+              "Кликай точки барьера по порядку. Enter или кнопка «Завершить» зафиксирует цепочку.",
+            );
           }}
         >
           {tool === "barrier" ? "Кликай по карте…" : "Поставить барьер на карту"}
         </button>
+        {tool === "barrier" ? (
+          <button
+            type="button"
+            className="ghost-button small"
+            onClick={finishBarrier}
+            disabled={barrierDraft.length < MIN_BARRIER_POINTS}
+          >
+            Завершить барьер · {barrierDraft.length}
+          </button>
+        ) : null}
         <p className="panel-hint">
-          Барьер — независимая линия из двух кликов вне полотна. Клик по трассе
-          автоматически съезжает точку на её край; на самой трассе барьер не ставится.
+          Барьер — непрерывная цепочка: каждый клик продолжает линию, Enter или
+          «Завершить» фиксирует её. Клик по трассе автоматически съезжает точку
+          на её край; на самой трассе барьер не ставится.
         </p>
         {barriers.length === 0 ? (
           <p className="corner-empty">Барьеров пока нет.</p>
         ) : (
           <div className="kerb-list">
             {barriers.map((barrier, i) => {
-              const first = barrier.points[0];
-              const second = barrier.points[1];
-              if (!first || !second) return null;
+              if (barrier.points.length < MIN_BARRIER_POINTS) return null;
               return (
                 <div
                   key={barrier.id}
@@ -99,9 +122,7 @@ export function BarrierPlacementSection() {
                     <b>
                       {BARRIER_SPECS[barrier.type].label} {i + 1}
                     </b>
-                    <span className="kerb-side">
-                      {coordText(first.lat, first.lon)} — {coordText(second.lat, second.lon)}
-                    </span>
+                    <span className="kerb-side">{barrier.points.length} точек</span>
                     <button
                       type="button"
                       className="kerb-delete"
@@ -135,66 +156,6 @@ export function BarrierPlacementSection() {
                         ))}
                       </select>
                     </label>
-                    <NumberField
-                      label="Широта 1"
-                      value={first.lat}
-                      min={-90}
-                      max={90}
-                      step={0.0001}
-                      onChange={(lat) =>
-                        updateBarrier(barrier.id, {
-                          points: [
-                            { lat, lon: first.lon },
-                            { lat: second.lat, lon: second.lon },
-                          ],
-                        })
-                      }
-                    />
-                    <NumberField
-                      label="Долгота 1"
-                      value={first.lon}
-                      min={-180}
-                      max={180}
-                      step={0.0001}
-                      onChange={(lon) =>
-                        updateBarrier(barrier.id, {
-                          points: [
-                            { lat: first.lat, lon },
-                            { lat: second.lat, lon: second.lon },
-                          ],
-                        })
-                      }
-                    />
-                    <NumberField
-                      label="Широта 2"
-                      value={second.lat}
-                      min={-90}
-                      max={90}
-                      step={0.0001}
-                      onChange={(lat) =>
-                        updateBarrier(barrier.id, {
-                          points: [
-                            { lat: first.lat, lon: first.lon },
-                            { lat, lon: second.lon },
-                          ],
-                        })
-                      }
-                    />
-                    <NumberField
-                      label="Долгота 2"
-                      value={second.lon}
-                      min={-180}
-                      max={180}
-                      step={0.0001}
-                      onChange={(lon) =>
-                        updateBarrier(barrier.id, {
-                          points: [
-                            { lat: first.lat, lon: first.lon },
-                            { lat: second.lat, lon },
-                          ],
-                        })
-                      }
-                    />
                   </div>
                 </div>
               );
@@ -216,7 +177,26 @@ export function TracksidePlacementSection() {
   const setTool = useProjectStore((s) => s.setTool);
   const tracksideKind = useUiStore((s) => s.tracksideKind);
   const setTracksideKind = useUiStore((s) => s.setTracksideKind);
+  const tracksideDraft = useUiStore((s) => s.tracksideDraft);
+  const clearTracksideDraft = useUiStore((s) => s.clearTracksideDraft);
+  const collapsePanels = useUiStore((s) => s.collapsePanels);
+  const addTracksideObject = useProjectStore((s) => s.addTracksideObject);
   const showNotice = useUiStore((s) => s.showNotice);
+
+  const finishTrackside = () => {
+    if (tracksideDraft.length < MIN_TRACKSIDE_POINTS) {
+      showNotice("Для объекта нужно минимум три вершины");
+      return;
+    }
+    const kind = tracksideKind;
+    addTracksideObject({
+      kind,
+      points: tracksideDraft.map((point) => ({ ...point })),
+      ...(tracksideHasCapacity(kind) ? { capacity: 5000 } : {}),
+    });
+    clearTracksideDraft();
+    showNotice("Объект завершён. Кликни по карте, чтобы нарисовать следующий.");
+  };
 
   const focusObject = (id: string) => {
     selectTracksideObject(id);
@@ -251,16 +231,27 @@ export function TracksidePlacementSection() {
           className={`ghost-button place-button${tool === "trackside" ? " active" : ""}`}
           onClick={() => {
             setTool("trackside");
+            collapsePanels();
             showNotice(
-              "Кликай вершины объекта (минимум 3), затем кликни по любой вершине, чтобы замкнуть контур",
+              "Кликай вершины объекта (минимум 3). Замкни контур кликом по первой вершине или Enter.",
             );
           }}
         >
           {tool === "trackside" ? "Рисуй контур…" : "Нарисовать объект"}
         </button>
+        {tool === "trackside" ? (
+          <button
+            type="button"
+            className="ghost-button small"
+            onClick={finishTrackside}
+            disabled={tracksideDraft.length < MIN_TRACKSIDE_POINTS}
+          >
+            Замкнуть контур · {tracksideDraft.length}
+          </button>
+        ) : null}
         <p className="panel-hint">
-          Все объекты — полигоны: три клика и больше задают площадь, контур
-          замыкается автоматически кликом по вершине.
+          Все объекты — полигоны: три клика и больше задают площадь, число вершин
+          не ограничено восемью. Замкни контур кликом по первой вершине или Enter.
           {tracksideHasCapacity(tracksideKind)
             ? " У трибун и зон свободного размещения есть вместимость."
             : ""}

@@ -239,11 +239,20 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   terrainNonce: 0,
 
   setTool: (tool) => {
+    // Finishing a barrier chain by switching tools keeps the drawn line.
+    const ui = useUiStore.getState();
+    const barrierDraft = ui.barrierDraft;
+    if (barrierDraft.length >= 2) {
+      get().addBarrier({
+        type: ui.barrierType,
+        points: barrierDraft.map((point) => ({ ...point })),
+      });
+    }
     set({ tool });
-    // Placement drafts only exist for barrier lines / building polygons and
+    // Placement drafts only exist for barrier chains / trackside polygons and
     // never survive a tool switch.
-    useUiStore.getState().setBarrierDraftStart(null);
-    useUiStore.getState().clearTracksideDraft();
+    ui.clearBarrierDraft();
+    ui.clearTracksideDraft();
   },
   setName: (name) => set({ name }),
   setProjectMeta: (meta) => set(meta),

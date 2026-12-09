@@ -27,8 +27,8 @@ interface UiStore {
   structureKind: TrackStructureKind;
   barrierType: BarrierType;
   tracksideKind: TracksideKind;
-  /** First clicked point of a barrier line, awaiting the second click. */
-  barrierDraftStart: LatLon | null;
+  /** Points of the barrier chain being drawn. */
+  barrierDraft: LatLon[];
   /** Vertices of the trackside polygon being drawn. */
   tracksideDraft: LatLon[];
   notice: string | null;
@@ -48,9 +48,12 @@ interface UiStore {
   setStructureKind: (kind: TrackStructureKind) => void;
   setBarrierType: (type: BarrierType) => void;
   setTracksideKind: (kind: TracksideKind) => void;
-  setBarrierDraftStart: (point: LatLon | null) => void;
+  addBarrierDraftPoint: (point: LatLon) => void;
+  clearBarrierDraft: () => void;
   addTracksideDraftPoint: (point: LatLon) => void;
   clearTracksideDraft: () => void;
+  /** Hide both editor panels so the map is unobstructed while placing objects. */
+  collapsePanels: () => void;
   showNotice: (message: string) => void;
   clearNotice: () => void;
 }
@@ -112,7 +115,6 @@ function persist(state: UiStore) {
 let noticeTimer: number | undefined;
 
 const persisted = loadPersisted();
-const wideScreen = typeof window === "undefined" ? true : window.innerWidth >= 900;
 
 function storedBarrierType(value: BarrierType | undefined): BarrierType {
   return value && value in BARRIER_SPECS ? value : "wall";
@@ -140,8 +142,8 @@ export const useUiStore = create<UiStore>((set) => {
     showPoints: persisted.showPoints ?? true,
     showElevation: persisted.showElevation ?? false,
     showBanking: persisted.showBanking ?? false,
-    rightPanelOpen: persisted.rightPanelOpen ?? wideScreen,
-    bottomPanelOpen: persisted.bottomPanelOpen ?? true,
+    rightPanelOpen: persisted.rightPanelOpen ?? false,
+    bottomPanelOpen: persisted.bottomPanelOpen ?? false,
     telemetryOpen: false,
     // Auto-sync is opt-in: local-first by default.
     autoSync: persisted.autoSync ?? false,
@@ -150,7 +152,7 @@ export const useUiStore = create<UiStore>((set) => {
     structureKind: persisted.structureKind ?? "bridge",
     barrierType: storedBarrierType(persisted.barrierType),
     tracksideKind: storedTracksideKind(persisted.tracksideKind),
-    barrierDraftStart: null,
+    barrierDraft: [],
     tracksideDraft: [],
     notice: null,
     setBaseLayer: (baseLayer) => set({ baseLayer }),
@@ -182,10 +184,13 @@ export const useUiStore = create<UiStore>((set) => {
     setStructureKind: (structureKind) => update({ structureKind }),
     setBarrierType: (barrierType) => update({ barrierType }),
     setTracksideKind: (tracksideKind) => update({ tracksideKind }),
-    setBarrierDraftStart: (barrierDraftStart) => set({ barrierDraftStart }),
+    addBarrierDraftPoint: (point) =>
+      set((state) => ({ barrierDraft: [...state.barrierDraft, point] })),
+    clearBarrierDraft: () => set({ barrierDraft: [] }),
     addTracksideDraftPoint: (point) =>
       set((state) => ({ tracksideDraft: [...state.tracksideDraft, point] })),
     clearTracksideDraft: () => set({ tracksideDraft: [] }),
+    collapsePanels: () => update({ rightPanelOpen: false, bottomPanelOpen: false }),
     showNotice: (notice) => {
       window.clearTimeout(noticeTimer);
       set({ notice });

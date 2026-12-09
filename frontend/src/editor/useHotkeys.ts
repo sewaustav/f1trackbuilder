@@ -2,6 +2,7 @@ import { useEffect } from "react";
 
 import { useUiStore } from "../app/uiStore";
 import { fitTrack } from "../map/mapRef";
+import { MIN_TRACKSIDE_POINTS, tracksideHasCapacity } from "../model/types";
 import { useProjectStore } from "./store";
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -32,6 +33,32 @@ export function useHotkeys() {
       }
       if (event.ctrlKey || event.metaKey || event.altKey) return;
 
+      if (key === "enter") {
+        const ui = useUiStore.getState();
+        if (store.tool === "barrier" && ui.barrierDraft.length >= 2) {
+          event.preventDefault();
+          store.addBarrier({
+            type: ui.barrierType,
+            points: ui.barrierDraft.map((point) => ({ ...point })),
+          });
+          ui.clearBarrierDraft();
+          ui.showNotice("Барьер завершён. Кликни, чтобы начать новый.");
+          return;
+        }
+        if (store.tool === "trackside" && ui.tracksideDraft.length >= MIN_TRACKSIDE_POINTS) {
+          event.preventDefault();
+          const kind = ui.tracksideKind;
+          store.addTracksideObject({
+            kind,
+            points: ui.tracksideDraft.map((point) => ({ ...point })),
+            ...(tracksideHasCapacity(kind) ? { capacity: 5000 } : {}),
+          });
+          ui.clearTracksideDraft();
+          ui.showNotice("Объект завершён. Кликни, чтобы нарисовать следующий.");
+          return;
+        }
+      }
+
       switch (key) {
         case "v":
           store.setTool("select");
@@ -59,9 +86,11 @@ export function useHotkeys() {
           return;
         case "n":
           store.setTool("barrier");
+          useUiStore.getState().collapsePanels();
           return;
         case "j":
           store.setTool("trackside");
+          useUiStore.getState().collapsePanels();
           return;
         case "l":
           if (store.points.length >= 2) store.setTool("pit");
@@ -87,7 +116,10 @@ export function useHotkeys() {
         case "f":
           fitTrack(store.points);
           return;
-        case "escape":
+        case "escape": {
+          const ui = useUiStore.getState();
+          ui.clearBarrierDraft();
+          ui.clearTracksideDraft();
           store.setTool("select");
           store.selectPoint(null);
           store.selectKerb(null);
@@ -96,6 +128,7 @@ export function useHotkeys() {
           store.selectBarrier(null);
           store.selectTracksideObject(null);
           return;
+        }
         default:
           break;
       }
