@@ -70,16 +70,13 @@ type Barrier struct {
 
 // TracksideObject covers infrastructure placed anywhere on the map: stands,
 // general-admission zones, pit buildings, team buildings, media centres and
-// service buildings. Point kinds ("stand", "generalAdmission") use `lat`/`lon`
-// and carry a spectator capacity; building kinds use a `points` polygon with
-// at least three vertices. New kinds are added additively, so unknown keys stay
-// ignored by older clients.
+// service buildings. Every kind is a polygon with at least three vertices.
+// `capacity` is only meaningful for stands and general-admission zones. New
+// kinds are added additively, so unknown keys stay ignored by older clients.
 type TracksideObject struct {
 	ID       string   `json:"id"`
 	Kind     string   `json:"kind"`
-	Lat      *float64 `json:"lat,omitempty"`
-	Lon      *float64 `json:"lon,omitempty"`
-	Points   []LatLon `json:"points,omitempty"`
+	Points   []LatLon `json:"points"`
 	Capacity int      `json:"capacity,omitempty"`
 }
 

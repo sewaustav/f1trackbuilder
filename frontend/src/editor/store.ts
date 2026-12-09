@@ -243,7 +243,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     // Placement drafts only exist for barrier lines / building polygons and
     // never survive a tool switch.
     useUiStore.getState().setBarrierDraftStart(null);
-    useUiStore.getState().clearBuildingDraft();
+    useUiStore.getState().clearTracksideDraft();
   },
   setName: (name) => set({ name }),
   setProjectMeta: (meta) => set(meta),

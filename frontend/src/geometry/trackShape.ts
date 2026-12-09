@@ -9,10 +9,9 @@ import type {
 import {
   KERB_SPECS,
   MIN_BARRIER_POINTS,
-  MIN_BUILDING_POINTS,
+  MIN_TRACKSIDE_POINTS,
   RUNOFF_SPECS,
-  isTracksideBuildingKind,
-  isTracksidePointKind,
+  tracksideHasCapacity,
   tracksideKindSpec,
   type Barrier,
   type BarrierType,
@@ -24,9 +23,7 @@ import {
   type RunOffType,
   type TrackStructure,
   type TrackStructureKind,
-  type TracksideBuildingObject,
   type TracksideObject,
-  type TracksidePointObject,
 } from "../model/types";
 
 const DEG = Math.PI / 180;
@@ -409,11 +406,6 @@ export interface TracksideShapeProperties {
   id: string;
   kind: TracksideObject["kind"];
   capacity: number | null;
-}
-
-export interface TracksideBuildingShapeProperties {
-  id: string;
-  kind: TracksideObject["kind"];
   label: string;
 }
 
@@ -448,50 +440,26 @@ function barrierPoints(points: LatLon[] | undefined): [number, number][] {
 }
 
 /**
- * Point infrastructure (stands and general-admission zones) placed anywhere on
- * the map. Objects are independent of the centerline, so they keep absolute
- * coordinates. Buildings drawn as polygons live in `buildTracksideBuildings`.
+ * Trackside infrastructure placed anywhere on the map as a closed polygon.
+ * Stands, general-admission zones and all building kinds use at least three
+ * outline vertices; the ring is closed automatically for rendering.
  */
 export function buildTrackside(
   objects: TracksideObject[],
-): FeatureCollection<Point, TracksideShapeProperties> {
-  const features: Feature<Point, TracksideShapeProperties>[] = [];
+): FeatureCollection<Polygon, TracksideShapeProperties> {
+  const features: Feature<Polygon, TracksideShapeProperties>[] = [];
   for (const object of objects) {
-    if (!isTracksidePointKind(object.kind)) continue;
-    const point = object as TracksidePointObject;
-    const lat = point.lat;
-    const lon = point.lon;
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const coordinates = tracksideRing(object.points);
+    if (coordinates.length < MIN_TRACKSIDE_POINTS) continue;
     features.push({
       type: "Feature",
       properties: {
-        id: point.id,
-        kind: point.kind,
-        capacity: point.capacity ?? null,
-      },
-      geometry: { type: "Point", coordinates: [lon, lat] },
-    });
-  }
-  return { type: "FeatureCollection", features };
-}/**
- * Buildings placed as closed polygons (pit building, team buildings, media
- * centre, service buildings) drawn from three or more outline vertices.
- */
-export function buildTracksideBuildings(
-  objects: TracksideObject[],
-): FeatureCollection<Polygon, TracksideBuildingShapeProperties> {
-  const features: Feature<Polygon, TracksideBuildingShapeProperties>[] = [];
-  for (const object of objects) {
-    if (!isTracksideBuildingKind(object.kind)) continue;
-    const building = object as TracksideBuildingObject;
-    const coordinates = buildingRing(building.points);
-    if (coordinates.length < MIN_BUILDING_POINTS) continue;
-    features.push({
-      type: "Feature",
-      properties: {
-        id: building.id,
-        kind: building.kind,
-        label: tracksideKindSpec(building.kind).label,
+        id: object.id,
+        kind: object.kind,
+        capacity: tracksideHasCapacity(object.kind)
+          ? (object.capacity ?? null)
+          : null,
+        label: tracksideKindSpec(object.kind).label,
       },
       geometry: { type: "Polygon", coordinates: [coordinates] },
     });
@@ -499,13 +467,13 @@ export function buildTracksideBuildings(
   return { type: "FeatureCollection", features };
 }
 
-function buildingRing(points: LatLon[] | undefined): [number, number][] {
+function tracksideRing(points: LatLon[] | undefined): [number, number][] {
   const ring: [number, number][] = [];
   for (const point of points ?? []) {
     if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) continue;
     ring.push([point.lon, point.lat]);
   }
-  if (ring.length < MIN_BUILDING_POINTS) return [];
+  if (ring.length < MIN_TRACKSIDE_POINTS) return [];
   ring.push(ring[0]);
   return ring;
 }

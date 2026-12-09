@@ -325,20 +325,17 @@ var validBarrierTypes = map[string]bool{
 }
 
 const (
-	minBarrierPoints  = 2
-	minBuildingPoints = 3
+	minBarrierPoints   = 2
+	minTracksidePoints = 3
 )
 
-var validTracksidePointKinds = map[string]bool{
+var validTracksideKinds = map[string]bool{
 	"stand":            true,
 	"generalAdmission": true,
-}
-
-var validTracksideBuildingKinds = map[string]bool{
-	"pitBuilding":     true,
-	"teamBuilding":    true,
-	"mediaCenter":     true,
-	"serviceBuilding": true,
+	"pitBuilding":      true,
+	"teamBuilding":     true,
+	"mediaCenter":      true,
+	"serviceBuilding":  true,
 }
 
 func validLatLon(lat, lon *float64) bool {
@@ -385,21 +382,8 @@ func validateEditorSections(data json.RawMessage) error {
 	}
 	for i := range editor.Trackside {
 		object := &editor.Trackside[i]
-		if object.ID == "" || object.Kind == "" {
-			return apperrors.New(
-				apperrors.ErrValidation, "invalid_trackside", "invalid trackside object",
-			)
-		}
-		if validTracksidePointKinds[object.Kind] {
-			if object.Capacity < 0 || !validLatLon(object.Lat, object.Lon) {
-				return apperrors.New(
-					apperrors.ErrValidation, "invalid_trackside", "invalid trackside object",
-				)
-			}
-			continue
-		}
-		if !validTracksideBuildingKinds[object.Kind] ||
-			!validPoints(object.Points, minBuildingPoints) {
+		if object.ID == "" || !validTracksideKinds[object.Kind] ||
+			!validPoints(object.Points, minTracksidePoints) || object.Capacity < 0 {
 			return apperrors.New(
 				apperrors.ErrValidation, "invalid_trackside", "invalid trackside object",
 			)

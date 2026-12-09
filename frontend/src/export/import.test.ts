@@ -153,7 +153,16 @@ describe("importTrackFromGeoJson", () => {
         },
       ],
       trackside: [
-        { id: "t1", kind: "stand", lat: 47.5785, lon: 19.042, capacity: 8000 },
+        {
+          id: "t1",
+          kind: "stand",
+          capacity: 8000,
+          points: [
+            { lat: 47.5785, lon: 19.042 },
+            { lat: 47.5786, lon: 19.0425 },
+            { lat: 47.5787, lon: 19.043 },
+          ],
+        },
         {
           id: "t2",
           kind: "pitBuilding",
@@ -188,9 +197,12 @@ describe("importTrackFromGeoJson", () => {
     expect(normalized.trackside?.[0]).toEqual({
       id: "t1",
       kind: "stand",
-      lat: 47.5785,
-      lon: 19.042,
       capacity: 8000,
+      points: [
+        { lat: 47.5785, lon: 19.042 },
+        { lat: 47.5786, lon: 19.0425 },
+        { lat: 47.5787, lon: 19.043 },
+      ],
     });
     expect(normalized.trackside?.[1]?.kind).toBe("pitBuilding");
   });
@@ -212,8 +224,18 @@ describe("importTrackFromGeoJson", () => {
         { id: "b2", type: "wall", points: [{ lat: 47.579, lon: 19.041 }] },
       ],
       trackside: [
-        { id: "t1", kind: "unknown", lat: 47.578, lon: 19.04, capacity: -5 },
+        {
+          id: "t1",
+          kind: "unknown",
+          capacity: -5,
+          points: [
+            { lat: 47.578, lon: 19.04 },
+            { lat: 47.5781, lon: 19.0405 },
+            { lat: 47.5782, lon: 19.041 },
+          ],
+        },
         { id: "t2", kind: "stand" },
+        { id: "t3", kind: "stand", lat: 47.578, lon: 19.04, capacity: 8000 },
       ],
     });
 
@@ -231,9 +253,12 @@ describe("importTrackFromGeoJson", () => {
     expect(normalized.trackside?.[0]).toEqual({
       id: "t1",
       kind: "stand",
-      lat: 47.578,
-      lon: 19.04,
       capacity: 0,
+      points: [
+        { lat: 47.578, lon: 19.04 },
+        { lat: 47.5781, lon: 19.0405 },
+        { lat: 47.5782, lon: 19.041 },
+      ],
     });
   });
 

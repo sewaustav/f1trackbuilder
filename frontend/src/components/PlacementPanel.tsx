@@ -5,13 +5,11 @@ import {
   BARRIER_SPECS,
   BARRIER_TYPES,
   TRACKSIDE_KINDS,
-  isTracksideBuildingKind,
-  isTracksidePointKind,
+  tracksideHasCapacity,
+  tracksideKindSpec,
   type Barrier,
   type BarrierType,
-  type TracksideBuildingObject,
   type TracksideKind,
-  type TracksidePointObject,
 } from "../model/types";
 import { NumberField } from "./NumberField";
 
@@ -220,12 +218,16 @@ export function TracksidePlacementSection() {
   const setTracksideKind = useUiStore((s) => s.setTracksideKind);
   const showNotice = useUiStore((s) => s.showNotice);
 
-  const focusObject = (id: string, lat: number, lon: number) => {
+  const focusObject = (id: string) => {
     selectTracksideObject(id);
+    const object = trackside.find((item) => item.id === id);
+    if (!object || object.points.length === 0) return;
+    const lat =
+      object.points.reduce((sum, point) => sum + point.lat, 0) / object.points.length;
+    const lon =
+      object.points.reduce((sum, point) => sum + point.lon, 0) / object.points.length;
     getMap()?.easeTo({ center: [lon, lat], duration: 450 });
   };
-
-  const buildingKinds = TRACKSIDE_KINDS.filter((kind) => isTracksideBuildingKind(kind.value));
 
   return (
     <section className="panel-section">
@@ -235,13 +237,7 @@ export function TracksidePlacementSection() {
           <span className="field-label">Тип объекта</span>
           <select
             value={tracksideKind}
-            onChange={(e) => {
-              const next = e.target.value as TracksideKind;
-              const switchingForm =
-                isTracksidePointKind(tracksideKind) !== isTracksidePointKind(next);
-              setTracksideKind(next);
-              if (switchingForm) setTool("select");
-            }}
+            onChange={(e) => setTracksideKind(e.target.value as TracksideKind)}
           >
             {TRACKSIDE_KINDS.map((t) => (
               <option key={t.value} value={t.value}>
@@ -250,110 +246,47 @@ export function TracksidePlacementSection() {
             ))}
           </select>
         </label>
-        {isTracksidePointKind(tracksideKind) ? (
-          <button
-            type="button"
-            className={`ghost-button place-button${tool === "trackside" ? " active" : ""}`}
-            onClick={() => {
-              setTool("trackside");
-              showNotice("Кликни в любом месте карты, чтобы поставить объект");
-            }}
-          >
-            {tool === "trackside" ? "Кликни по карте…" : "Поставить объект на карту"}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className={`ghost-button place-button${tool === "building" ? " active" : ""}`}
-            onClick={() => {
-              setTool("building");
-              showNotice(
-                "Кликай вершины здания (минимум 3), затем кликни по любой вершине, чтобы замкнуть контур",
-              );
-            }}
-          >
-            {tool === "building" ? "Рисуй контур здания…" : "Нарисовать здание"}
-          </button>
-        )}
+        <button
+          type="button"
+          className={`ghost-button place-button${tool === "trackside" ? " active" : ""}`}
+          onClick={() => {
+            setTool("trackside");
+            showNotice(
+              "Кликай вершины объекта (минимум 3), затем кликни по любой вершине, чтобы замкнуть контур",
+            );
+          }}
+        >
+          {tool === "trackside" ? "Рисуй контур…" : "Нарисовать объект"}
+        </button>
         <p className="panel-hint">
-          {isTracksidePointKind(tracksideKind)
-            ? "Трибуны и зоны свободного размещения ставятся в любую точку карты вне полотна трассы. У них есть параметр вместимости."
-            : "Здание — многоугольник из кликов по вершинам (минимум 3). Клик по любой вершине замыкает контур и ставит здание на карту."}
+          Все объекты — полигоны: три клика и больше задают площадь, контур
+          замыкается автоматически кликом по вершине.
+          {tracksideHasCapacity(tracksideKind)
+            ? " У трибун и зон свободного размещения есть вместимость."
+            : ""}
         </p>
         {trackside.length === 0 ? (
           <p className="corner-empty">Объектов пока нет.</p>
         ) : (
           <div className="kerb-list">
             {trackside.map((object, i) => {
-              const spec = TRACKSIDE_KINDS.find((t) => t.value === object.kind) ?? TRACKSIDE_KINDS[0];
-              const building = isTracksideBuildingKind(object.kind)
-                ? (object as TracksideBuildingObject)
-                : null;
-              if (building) {
-                return (
-                  <div
-                    key={object.id}
-                    className={`kerb-row${selectedTracksideObjectId === object.id ? " selected" : ""}`}
-                    onClick={() => selectTracksideObject(object.id)}
-                    title="Перейти к объекту"
-                  >
-                    <div className="kerb-row-top">
-                      <span className="kerb-swatch" style={{ background: spec.color }} />
-                      <b>
-                        {spec.label} {i + 1}
-                      </b>
-                      <span className="kerb-side">{building.points.length} вершин</span>
-                      <button
-                        type="button"
-                        className="kerb-delete"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteTracksideObject(object.id);
-                        }}
-                        title="Удалить объект"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                    <div
-                      className="kerb-row-controls"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <label className="field">
-                        <span className="field-label">Тип</span>
-                        <select
-                          value={object.kind}
-                          onChange={(e) =>
-                            updateTracksideObject(object.id, {
-                              kind: e.target.value as TracksideKind,
-                            })
-                          }
-                        >
-                          {buildingKinds.map((t) => (
-                            <option key={t.value} value={t.value}>
-                              {t.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                  </div>
-                );
-              }
-              const point = object as TracksidePointObject;
+              const spec = tracksideKindSpec(object.kind);
+              const capacity = tracksideHasCapacity(object.kind);
               return (
                 <div
                   key={object.id}
                   className={`kerb-row${selectedTracksideObjectId === object.id ? " selected" : ""}`}
-                  onClick={() => focusObject(object.id, point.lat, point.lon)}
+                  onClick={() => focusObject(object.id)}
                   title="Перейти к объекту"
                 >
                   <div className="kerb-row-top">
                     <span className="kerb-swatch" style={{ background: spec.color }} />
-                    <b>{spec.label} {i + 1}</b>
+                    <b>
+                      {spec.label} {i + 1}
+                    </b>
                     <span className="kerb-side">
-                      {coordText(point.lat, point.lon)}
-                      {spec.capacity ? ` · ${spec.capacity} мест` : ""}
+                      {object.points.length} вершин
+                      {capacity ? ` · ${object.capacity ?? 0} мест` : ""}
                     </span>
                     <button
                       type="button"
@@ -374,12 +307,16 @@ export function TracksidePlacementSection() {
                     <label className="field">
                       <span className="field-label">Тип</span>
                       <select
-                        value={point.kind}
-                        onChange={(e) =>
+                        value={object.kind}
+                        onChange={(e) => {
+                          const kind = e.target.value as TracksideKind;
                           updateTracksideObject(object.id, {
-                            kind: e.target.value as TracksideKind,
-                          })
-                        }
+                            kind,
+                            ...(tracksideHasCapacity(kind)
+                              ? {}
+                              : { capacity: undefined }),
+                          });
+                        }}
                       >
                         {TRACKSIDE_KINDS.map((t) => (
                           <option key={t.value} value={t.value}>
@@ -388,31 +325,17 @@ export function TracksidePlacementSection() {
                         ))}
                       </select>
                     </label>
-                    <NumberField
-                      label="Широта"
-                      value={point.lat}
-                      min={-90}
-                      max={90}
-                      step={0.0001}
-                      onChange={(lat) => updateTracksideObject(object.id, { lat })}
-                    />
-                    <NumberField
-                      label="Долгота"
-                      value={point.lon}
-                      min={-180}
-                      max={180}
-                      step={0.0001}
-                      onChange={(lon) => updateTracksideObject(object.id, { lon })}
-                    />
-                    {isTracksidePointKind(point.kind) ? (
+                    {capacity ? (
                       <NumberField
                         label="Вместимость"
-                        value={point.capacity ?? 0}
+                        value={object.capacity ?? 0}
                         min={0}
                         max={300000}
                         step={500}
-                        onChange={(capacity) =>
-                          updateTracksideObject(object.id, { capacity })
+                        onChange={(capacityValue) =>
+                          updateTracksideObject(object.id, {
+                            capacity: capacityValue,
+                          })
                         }
                       />
                     ) : null}

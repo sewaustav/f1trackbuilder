@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
 import { runHomologation } from "../analysis/homologation";
 import { useUiStore } from "../app/uiStore";
@@ -69,6 +71,7 @@ export function PropertiesPanel() {
   const structureKind = useUiStore((s) => s.structureKind);
   const setStructureKind = useUiStore((s) => s.setStructureKind);
   const toggleRightPanel = useUiStore((s) => s.toggleRightPanel);
+  const [listsCollapsed, setListsCollapsed] = useState(false);
   const analysis = useTrackAnalysis();
 
   const index = point ? points.findIndex((p) => p.id === point.id) + 1 : 0;
@@ -161,6 +164,16 @@ export function PropertiesPanel() {
         <h2 className="panel-title">
           {point ? `Точка ${index} / ${points.length}` : "Свойства"}
         </h2>
+        <div className="panel-compact-row">
+          <button
+            type="button"
+            className="ghost-button small"
+            onClick={() => setListsCollapsed((collapsed) => !collapsed)}
+            title="Свернуть длинные списки поребриков, вылетов, сооружений, проверок и поворотов"
+          >
+            {listsCollapsed ? "Развернуть списки" : "Свернуть списки"}
+          </button>
+        </div>
 
         {point ? (
           <div className="panel-body">
@@ -360,6 +373,8 @@ export function PropertiesPanel() {
             </p>
             {kerbs.length === 0 ? (
               <p className="corner-empty">Поребриков пока нет.</p>
+            ) : listsCollapsed ? (
+              <p className="panel-hint">Список свёрнут · {kerbs.length}</p>
             ) : (
               <div className="kerb-list">
                 {kerbs.map((kerb, i) => {
@@ -463,6 +478,8 @@ export function PropertiesPanel() {
             </p>
             {runoffs.length === 0 ? (
               <p className="corner-empty">Зон вылета пока нет.</p>
+            ) : listsCollapsed ? (
+              <p className="panel-hint">Список свёрнут · {runoffs.length}</p>
             ) : (
               <div className="kerb-list">
                 {runoffs.map((runoff, i) => {
@@ -632,6 +649,8 @@ export function PropertiesPanel() {
             </p>
             {structures.length === 0 ? (
               <p className="corner-empty">Мостов и тоннелей пока нет.</p>
+            ) : listsCollapsed ? (
+              <p className="panel-hint">Список свёрнут · {structures.length}</p>
             ) : (
               <div className="kerb-list">
                 {structures.map((structure, i) => (
@@ -816,6 +835,8 @@ export function PropertiesPanel() {
               <p className="panel-hint">
                 Критических пересечений без моста или тоннеля не найдено.
               </p>
+            ) : listsCollapsed ? (
+              <p className="panel-hint">Предупреждений: {analysis.warnings.length}</p>
             ) : (
               <ul className="warning-list">
                 {analysis.warnings.map((warning) => (
@@ -842,17 +863,23 @@ export function PropertiesPanel() {
                 {homologation.fail} ✕
               </span>
             </div>
-            <ul className="fia-checks">
-              {homologation.checks.map((check) => (
-                <li key={check.id} className={`fia-${check.status}`}>
-                  <span className="fia-icon">
-                    {check.status === "pass" ? "✓" : check.status === "warn" ? "!" : "✕"}
-                  </span>
-                  <span className="fia-title">{check.title}</span>
-                  <span className="fia-detail">{check.detail}</span>
-                </li>
-              ))}
-            </ul>
+            {listsCollapsed ? (
+              <p className="panel-hint">
+                Проверок: {homologation.checks.length} · список свёрнут
+              </p>
+            ) : (
+              <ul className="fia-checks">
+                {homologation.checks.map((check) => (
+                  <li key={check.id} className={`fia-${check.status}`}>
+                    <span className="fia-icon">
+                      {check.status === "pass" ? "✓" : check.status === "warn" ? "!" : "✕"}
+                    </span>
+                    <span className="fia-title">{check.title}</span>
+                    <span className="fia-detail">{check.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="panel-hint">
               Это предварительный чекер: интерфейс уже разделён на правила, чтобы
               позже добавить полный регламент FIA и финальную категорию.
@@ -869,6 +896,8 @@ export function PropertiesPanel() {
               <p className="corner-empty">
                 Нет зон с радиусом меньше 250 м — трасса читается как плавная.
               </p>
+            ) : listsCollapsed ? (
+              <p className="panel-hint">Поворотов: {analysis.corners.length}</p>
             ) : (
               <div className="corner-list">
                 {analysis.corners.map((corner, i) => (

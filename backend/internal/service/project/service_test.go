@@ -149,7 +149,7 @@ func TestServiceSaveAcceptsTracksideBarriersAndRejectsInvalid(t *testing.T) {
 		"points":[],
 		"barriers":[{"id":"barrier-1","type":"tecpro","points":[{"lat":47.578,"lon":19.04},{"lat":47.5781,"lon":19.0405}]}],
 		"trackside":[
-			{"id":"stand-1","kind":"stand","lat":47.579,"lon":19.041,"capacity":3000},
+			{"id":"stand-1","kind":"stand","capacity":3000,"points":[{"lat":47.579,"lon":19.041},{"lat":47.5791,"lon":19.0415},{"lat":47.5792,"lon":19.042}]},
 			{"id":"pit-1","kind":"pitBuilding","points":[{"lat":47.58,"lon":19.042},{"lat":47.5801,"lon":19.0425},{"lat":47.5802,"lon":19.043}]}
 		]
 	}`)
@@ -189,7 +189,7 @@ func TestServiceSaveAcceptsTracksideBarriersAndRejectsInvalid(t *testing.T) {
 		t.Fatalf("single-point barrier error = %v, want ErrValidation", err)
 	}
 
-	badTrackside := json.RawMessage(`{"schemaVersion":1,"trackside":[{"id":"post-1","kind":"","lat":47.578,"lon":19.04}]}`)
+	badTrackside := json.RawMessage(`{"schemaVersion":1,"trackside":[{"id":"post-1","kind":"","points":[{"lat":47.578,"lon":19.04},{"lat":47.5781,"lon":19.0405},{"lat":47.5782,"lon":19.041}]}]}`)
 	if _, err := service.Save(ctx, SaveCommand{
 		ActorID:          actorID,
 		ProjectID:        projectID,
@@ -198,6 +198,17 @@ func TestServiceSaveAcceptsTracksideBarriersAndRejectsInvalid(t *testing.T) {
 		ExpectedRevision: &updated.Project.Revision,
 	}); !errors.Is(err, apperrors.ErrValidation) {
 		t.Fatalf("invalid trackside error = %v, want ErrValidation", err)
+	}
+
+	legacyTrackside := json.RawMessage(`{"schemaVersion":1,"trackside":[{"id":"stand-1","kind":"stand","lat":47.579,"lon":19.041,"capacity":3000}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Legacy trackside",
+		Data:             legacyTrackside,
+		ExpectedRevision: &updated.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("point-format trackside error = %v, want ErrValidation", err)
 	}
 
 	badBuilding := json.RawMessage(`{"schemaVersion":1,"trackside":[{"id":"pit-1","kind":"pitBuilding","points":[{"lat":47.58,"lon":19.042},{"lat":47.5801,"lon":19.0425}]}]}`)

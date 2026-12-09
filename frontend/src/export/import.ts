@@ -10,8 +10,8 @@ import {
   BARRIER_TYPES,
   TRACKSIDE_KINDS,
   MIN_BARRIER_POINTS,
-  MIN_BUILDING_POINTS,
-  isTracksidePointKind,
+  MIN_TRACKSIDE_POINTS,
+  tracksideHasCapacity,
   type Barrier,
   type BarrierType,
   type CarParams,
@@ -31,10 +31,8 @@ import {
   type TrackProject,
   type TrackStructure,
   type TrackStructureKind,
-  type TracksideBuildingObject,
   type TracksideKind,
   type TracksideObject,
-  type TracksidePointObject,
 } from "../model/types";
 
 type JsonRecord = Record<string, unknown>;
@@ -328,29 +326,6 @@ function normalizeTrackside(raw: unknown): TracksideObject[] {
       const kind: TracksideKind = TRACKSIDE_KIND_VALUES.has(item.kind as string)
         ? (item.kind as TracksideKind)
         : "stand";
-      const capacity = optionalNumber(item.capacity);
-      if (isTracksidePointKind(kind)) {
-        const lat = finite(item.lat, Number.NaN);
-        const lon = finite(item.lon, Number.NaN);
-        if (
-          !Number.isFinite(lat) ||
-          !Number.isFinite(lon) ||
-          lat < -90 ||
-          lat > 90 ||
-          lon < -180 ||
-          lon > 180
-        ) {
-          return null;
-        }
-        const object: TracksidePointObject = {
-          id: text(item.id, newId()),
-          kind,
-          lat,
-          lon,
-        };
-        if (capacity !== null) object.capacity = Math.max(0, Math.round(capacity));
-        return object;
-      }
       const coordinates = array(item.points)
         .filter(isRecord)
         .map((point) => ({
@@ -366,17 +341,21 @@ function normalizeTrackside(raw: unknown): TracksideObject[] {
             point.lon >= -180 &&
             point.lon <= 180,
         );
-      if (coordinates.length < MIN_BUILDING_POINTS) return null;
+      if (coordinates.length < MIN_TRACKSIDE_POINTS) return null;
       const points: LatLon[] = [];
       for (const point of coordinates) {
         points.push({ lat: point.lat, lon: point.lon });
       }
-      const building: TracksideBuildingObject = {
+      const object: TracksideObject = {
         id: text(item.id, newId()),
         kind,
         points,
       };
-      return building;
+      const capacity = optionalNumber(item.capacity);
+      if (tracksideHasCapacity(kind) && capacity !== null) {
+        object.capacity = Math.max(0, Math.round(capacity));
+      }
+      return object;
     })
     .filter((item): item is TracksideObject => item !== null);
 }
