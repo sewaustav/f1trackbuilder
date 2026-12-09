@@ -890,7 +890,7 @@ export function PropertiesPanel() {
 
       {points.length >= 2 ? (
         <section className="panel-section">
-          <h2 className="panel-title">Повороты · {analysis.corners.length}</h2>
+          <h2 className="panel-title">Повороты (авто) · {analysis.corners.length}</h2>
           <div className="panel-body corner-panel">
             {analysis.corners.length === 0 ? (
               <p className="corner-empty">

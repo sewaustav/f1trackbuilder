@@ -15,6 +15,7 @@ import {
   type Barrier,
   type BarrierType,
   type CarParams,
+  type CornerMarker,
   type ElevationMode,
   type KerbSection,
   type KerbSide,
@@ -360,6 +361,35 @@ function normalizeTrackside(raw: unknown): TracksideObject[] {
     .filter((item): item is TracksideObject => item !== null);
 }
 
+function normalizeCorners(raw: unknown): CornerMarker[] {
+  return array(raw)
+    .filter(isRecord)
+    .map((item, index): CornerMarker | null => {
+      const lat = finite(item.lat, Number.NaN);
+      const lon = finite(item.lon, Number.NaN);
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        lat < -90 ||
+        lat > 90 ||
+        lon < -180 ||
+        lon > 180
+      ) {
+        return null;
+      }
+      const number = text(item.number, "").trim() || String(index + 1);
+      const name = text(item.name, "").trim();
+      return {
+        id: text(item.id, newId()),
+        lat,
+        lon,
+        number,
+        ...(name ? { name } : {}),
+      };
+    })
+    .filter((item): item is CornerMarker => item !== null);
+}
+
 function normalizePitLane(raw: unknown): PitLane {
   if (!isRecord(raw)) return { ...DEFAULT_PIT_LANE, points: [] };
   const points = array(raw.points)
@@ -445,6 +475,7 @@ export function normalizeTrackProject(
     structures: normalizeStructures(raw.structures),
     barriers: normalizeBarriers(raw.barriers),
     trackside: normalizeTrackside(raw.trackside),
+    corners: normalizeCorners(raw.corners),
     pitLane: normalizePitLane(raw.pitLane),
     lineSettings: normalizeLineSettings(raw.lineSettings),
     units: "metric",

@@ -1744,6 +1744,12 @@ kbd {
   font-size: 11px;
 }
 
+.corner-fields {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 6px;
+}
+
 .place-button {
   width: 100%;
 }

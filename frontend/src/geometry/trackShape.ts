@@ -15,6 +15,7 @@ import {
   tracksideKindSpec,
   type Barrier,
   type BarrierType,
+  type CornerMarker,
   type KerbSection,
   type KerbSide,
   type KerbType,
@@ -467,8 +468,41 @@ export function buildTrackside(
   return { type: "FeatureCollection", features };
 }
 
-function tracksideRing(points: LatLon[] | undefined): [number, number][] {
-  const ring: [number, number][] = [];
+export interface CornerMarkerShapeProperties {
+  id: string;
+  number: string;
+  name: string | null;
+  label: string;
+}
+
+/** Manual corner markers as labelled points for the map. */
+export function buildCornerMarkers(
+  corners: CornerMarker[],
+): FeatureCollection<Point, CornerMarkerShapeProperties> {
+  const features: Feature<Point, CornerMarkerShapeProperties>[] = [];
+  for (const corner of corners) {
+    if (!Number.isFinite(corner.lat) || !Number.isFinite(corner.lon)) continue;
+    const number = corner.number.trim();
+    if (!number) continue;
+    const name = corner.name?.trim() ?? "";
+    features.push({
+      type: "Feature",
+      properties: {
+        id: corner.id,
+        number,
+        name: name || null,
+        label: name ? `T${number} · ${name}` : `T${number}`,
+      },
+      geometry: {
+        type: "Point",
+        coordinates: [corner.lon, corner.lat],
+      },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+function tracksideRing(points: LatLon[] | undefined): [number, number][] {  const ring: [number, number][] = [];
   for (const point of points ?? []) {
     if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) continue;
     ring.push([point.lon, point.lat]);

@@ -80,6 +80,17 @@ type TracksideObject struct {
 	Capacity int      `json:"capacity,omitempty"`
 }
 
+// CornerMarker is a manual corner annotation inside the project editor
+// payload. Number is a string so real-world labels like "3a" or "10" keep their
+// exact form; name is optional.
+type CornerMarker struct {
+	ID     string   `json:"id"`
+	Lat    *float64 `json:"lat"`
+	Lon    *float64 `json:"lon"`
+	Number string   `json:"number"`
+	Name   string   `json:"name,omitempty"`
+}
+
 const (
 	RoleOwner  = "owner"
 	RoleEditor = "editor"

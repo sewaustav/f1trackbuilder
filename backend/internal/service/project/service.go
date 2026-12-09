@@ -359,13 +359,15 @@ func validPoints(points []model.LatLon, min int) bool {
 
 // validateEditorSections accepts the optional editor-content sections that the
 // backend stores inside the project payload (the GeoJSON container saved as
-// f1tb.project): barrier lines and trackside infrastructure placed anywhere on
-// the map. Sections are additive and optional; schemaVersion stays untouched
-// because unknown optional keys do not break existing clients.
+// f1tb.project): barrier lines, trackside infrastructure and manual corner
+// markers placed anywhere on the map. Sections are additive and optional;
+// schemaVersion stays untouched because unknown optional keys do not break
+// existing clients.
 func validateEditorSections(data json.RawMessage) error {
 	var editor struct {
 		Barriers  []model.Barrier         `json:"barriers"`
 		Trackside []model.TracksideObject `json:"trackside"`
+		Corners   []model.CornerMarker    `json:"corners"`
 	}
 	if err := json.Unmarshal(data, &editor); err != nil {
 		return apperrors.New(apperrors.ErrValidation, "invalid_project", "data must be a JSON object")
@@ -386,6 +388,15 @@ func validateEditorSections(data json.RawMessage) error {
 			!validPoints(object.Points, minTracksidePoints) || object.Capacity < 0 {
 			return apperrors.New(
 				apperrors.ErrValidation, "invalid_trackside", "invalid trackside object",
+			)
+		}
+	}
+	for i := range editor.Corners {
+		corner := &editor.Corners[i]
+		if corner.ID == "" || strings.TrimSpace(corner.Number) == "" ||
+			!validLatLon(corner.Lat, corner.Lon) {
+			return apperrors.New(
+				apperrors.ErrValidation, "invalid_corner", "invalid corner marker",
 			)
 		}
 	}

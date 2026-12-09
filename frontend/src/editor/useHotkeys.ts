@@ -92,6 +92,9 @@ export function useHotkeys() {
           store.setTool("trackside");
           useUiStore.getState().collapsePanels();
           return;
+        case "a":
+          store.setTool("corner");
+          return;
         case "l":
           if (store.points.length >= 2) store.setTool("pit");
           return;
@@ -127,6 +130,7 @@ export function useHotkeys() {
           store.selectStructure(null);
           store.selectBarrier(null);
           store.selectTracksideObject(null);
+          store.selectCorner(null);
           return;
         }
         default:
@@ -143,6 +147,8 @@ export function useHotkeys() {
           store.deleteBarrier(store.selectedBarrierId);
         } else if (store.selectedTracksideObjectId) {
           store.deleteTracksideObject(store.selectedTracksideObjectId);
+        } else if (store.selectedCornerId) {
+          store.deleteCorner(store.selectedCornerId);
         }
         return;
       }

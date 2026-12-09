@@ -11,6 +11,7 @@ import {
   tracksideKindSpec,
   type Barrier,
   type BarrierType,
+  type CornerMarker,
   type TracksideKind,
 } from "../model/types";
 import { NumberField } from "./NumberField";
@@ -334,6 +335,132 @@ export function TracksidePlacementSection() {
                 </div>
               );
             })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function CornerPlacementSection() {
+  const corners = useProjectStore((s) => s.corners);
+  const selectedCornerId = useProjectStore((s) => s.selectedCornerId);
+  const selectCorner = useProjectStore((s) => s.selectCorner);
+  const deleteCorner = useProjectStore((s) => s.deleteCorner);
+  const updateCorner = useProjectStore((s) => s.updateCorner);
+  const tool = useProjectStore((s) => s.tool);
+  const setTool = useProjectStore((s) => s.setTool);
+  const cornerNumber = useUiStore((s) => s.cornerNumber);
+  const setCornerNumber = useUiStore((s) => s.setCornerNumber);
+  const cornerName = useUiStore((s) => s.cornerName);
+  const setCornerName = useUiStore((s) => s.setCornerName);
+  const showNotice = useUiStore((s) => s.showNotice);
+
+  const focusCorner = (corner: CornerMarker) => {
+    selectCorner(corner.id);
+    getMap()?.easeTo({ center: [corner.lon, corner.lat], duration: 450 });
+  };
+
+  return (
+    <section className="panel-section">
+      <h2 className="panel-title">Повороты вручную · {corners.length}</h2>
+      <div className="panel-body">
+        <div className="corner-fields">
+          <label className="field">
+            <span className="field-label">Номер</span>
+            <input
+              type="text"
+              value={cornerNumber}
+              placeholder="авто"
+              onChange={(e) => setCornerNumber(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Название</span>
+            <input
+              type="text"
+              value={cornerName}
+              placeholder="необязательно"
+              onChange={(e) => setCornerName(e.target.value)}
+            />
+          </label>
+        </div>
+        <button
+          type="button"
+          className={`ghost-button place-button${tool === "corner" ? " active" : ""}`}
+          onClick={() => {
+            setTool("corner");
+            showNotice(
+              "Клик по трассе ставит маркер на осевую, клик рядом — свободно. Номер и название можно задать заранее.",
+            );
+          }}
+        >
+          {tool === "corner" ? "Кликай по карте…" : "Поставить поворот на карту"}
+        </button>
+        <p className="panel-hint">
+          Каждый клик добавляет маркер. Если номер пустой, он подставится по
+          порядку. Номер — строка, поэтому подходят `3a` и `10`. Автоматический
+          список поворотов выше остаётся справочным.
+        </p>
+        {corners.length === 0 ? (
+          <p className="corner-empty">Ручных маркеров пока нет.</p>
+        ) : (
+          <div className="kerb-list">
+            {corners.map((corner) => (
+              <div
+                key={corner.id}
+                className={`kerb-row${selectedCornerId === corner.id ? " selected" : ""}`}
+                onClick={() => focusCorner(corner)}
+                title="Перейти к повороту"
+              >
+                <div className="kerb-row-top">
+                  <span className="kerb-swatch" style={{ background: "#e10600" }} />
+                  <b>
+                    T{corner.number}
+                    {corner.name ? ` · ${corner.name}` : ""}
+                  </b>
+                  <button
+                    type="button"
+                    className="kerb-delete"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteCorner(corner.id);
+                    }}
+                    title="Удалить маркер"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div
+                  className="kerb-row-controls"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <label className="field">
+                    <span className="field-label">Номер</span>
+                    <input
+                      type="text"
+                      value={corner.number}
+                      onChange={(e) =>
+                        updateCorner(corner.id, { number: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Название</span>
+                    <input
+                      type="text"
+                      value={corner.name ?? ""}
+                      placeholder="необязательно"
+                      onChange={(e) =>
+                        updateCorner(corner.id, {
+                          name: e.target.value || undefined,
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>

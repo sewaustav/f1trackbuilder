@@ -28,6 +28,10 @@ function projectPayload() {
       },
     ],
     structures: [{ id: "s1", kind: "bridge", startS: 80, endS: 90, clearanceM: 12 }],
+    corners: [
+      { id: "c1", lat: 47.578, lon: 19.04, number: "1", name: "First" },
+      { id: "c2", lat: 47.579, lon: 19.041, number: "3a" },
+    ],
     pitLane: {
       points: [
         { id: "pp1", lat: 47.57, lon: 19.04 },
@@ -62,6 +66,10 @@ describe("importTrackFromGeoJson", () => {
     expect(result.project.runoffs?.[0].left?.widthM).toBe(8);
     expect(result.project.runoffs?.[0].right?.type).toBe("grass");
     expect(result.project.structures?.[0].kind).toBe("bridge");
+    expect(result.project.corners).toEqual([
+      { id: "c1", lat: 47.578, lon: 19.04, number: "1", name: "First" },
+      { id: "c2", lat: 47.579, lon: 19.041, number: "3a" },
+    ]);
     expect(result.project.pitLane?.points).toHaveLength(2);
     expect(result.project.pitLane?.speedLimitKph).toBe(80);
     expect(result.project.lineSettings?.mode).toBe("shortest");
@@ -301,6 +309,27 @@ describe("importTrackFromGeoJson", () => {
     expect(normalized.trackside?.[0]?.kind).toBe("stand");
     expect(normalized.trackside?.[0]?.capacity).toBe(12000);
     expect(normalized.trackside?.[0]?.points).toHaveLength(5);
+  });
+
+  it("keeps manual corner markers and drops invalid ones", () => {
+    const normalized = normalizeTrackProject({
+      name: "Corners",
+      closed: false,
+      points,
+      corners: [
+        { id: "c1", lat: 47.578, lon: 19.04, number: "1", name: "Turn one" },
+        { id: "c2", lat: 47.579, lon: 19.041, number: "3a" },
+        { id: "c3", lat: 47.58, lon: 19.042, number: "  " },
+        { id: "c4", number: "4" },
+        { id: "c5", lat: 200, lon: 19.04, number: "5" },
+      ],
+    });
+
+    expect(normalized.corners).toEqual([
+      { id: "c1", lat: 47.578, lon: 19.04, number: "1", name: "Turn one" },
+      { id: "c2", lat: 47.579, lon: 19.041, number: "3a" },
+      { id: "c3", lat: 47.58, lon: 19.042, number: "3" },
+    ]);
   });
 
   it("migrates legacy single-side run-offs to independent left/right sides", () => {

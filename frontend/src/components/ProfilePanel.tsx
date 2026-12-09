@@ -6,7 +6,11 @@ import { useUiStore } from "../app/uiStore";
 import { useProjectStore } from "../editor/store";
 import { RACING_LINE_MODES, type RacingLineMode } from "../model/types";
 import { formatLapTime, formatLength, formatPercent } from "../utils/format";
-import { BarrierPlacementSection, TracksidePlacementSection } from "./PlacementPanel";
+import {
+  BarrierPlacementSection,
+  CornerPlacementSection,
+  TracksidePlacementSection,
+} from "./PlacementPanel";
 import { ProfileChart } from "./ProfileChart";
 import { TelemetryPanel } from "./TelemetryPanel";
 
@@ -205,7 +209,7 @@ export function ProfilePanel() {
             type="button"
             className={`chip-toggle${placementOpen ? " active" : ""}`}
             onClick={() => setPlacementOpen((open) => !open)}
-            title="Барьеры и инфраструктура: типы и постановка на карту"
+            title="Барьеры, инфраструктура и ручные повороты: типы и постановка на карту"
           >
             Размещение
           </button>
@@ -224,6 +228,7 @@ export function ProfilePanel() {
         <div className="profile-placement">
           <BarrierPlacementSection />
           <TracksidePlacementSection />
+          <CornerPlacementSection />
         </div>
       ) : null}
 
