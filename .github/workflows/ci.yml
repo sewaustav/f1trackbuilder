@@ -1,15 +1,9 @@
 name: CI
 
 on:
-  push:
+  pull_request:
     branches:
       - main
-      - master
-      - "feature/**"
-      - "chore/**"
-      - "fix/**"
-  pull_request:
-  workflow_call:
 
 permissions:
   contents: read
