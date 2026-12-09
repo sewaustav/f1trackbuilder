@@ -1,10 +1,12 @@
 import type { TrackAnalysis } from "../analysis/analyze";
 import {
+  buildBarriers,
   buildKerbs,
   buildRunoffs,
   buildStructures,
   buildTimingLine,
   buildTrackPolygon,
+  buildTrackside,
 } from "../geometry/trackShape";
 import { buildPitLaneLine } from "../geometry/pitLane";
 import type { TrackProject } from "../model/types";
@@ -30,7 +32,7 @@ export const EXPORT_FORMATS: ExportFormatInfo[] = [
     label: "GeoJSON",
     extension: ".geojson",
     mime: "application/geo+json",
-    description: "Трасса, поребрики, зоны вылета, сооружения и пит-лейн слоями.",
+    description: "Трасса, поребрики, зоны вылета, сооружения, барьеры, инфраструктура и пит-лейн слоями.",
     ready: true,
   },
   {
@@ -153,14 +155,15 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
   const runoffsById = new Map((project.runoffs ?? []).map((runoff) => [runoff.id, runoff]));
   for (const feature of buildRunoffs(stations, project.runoffs ?? [], closed).features) {
     const source = runoffsById.get(String(feature.properties?.id ?? ""));
+    const side = feature.properties?.side;
+    const edge = source && side ? source[side] : undefined;
     features.push({
       ...feature,
       properties: {
         layer: "runoff",
         ...feature.properties,
-        ...(source
-          ? { startS: source.startS, endS: source.endS, widthM: source.widthM }
-          : {}),
+        ...(source ? { startS: source.startS, endS: source.endS } : {}),
+        ...(edge ? { widthM: edge.widthM } : {}),
       },
     });
   }
@@ -179,6 +182,40 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
               startS: source.startS,
               endS: source.endS,
               clearanceM: source.clearanceM,
+            }
+          : {}),
+      },
+    });
+  }
+
+  const barriersById = new Map((project.barriers ?? []).map((barrier) => [barrier.id, barrier]));
+  for (const feature of buildBarriers(project.barriers ?? []).features) {
+    const source = barriersById.get(String(feature.properties?.id ?? ""));
+    features.push({
+      ...feature,
+      properties: {
+        layer: "barrier",
+        ...feature.properties,
+        ...(source ? { type: source.type, points: source.points } : {}),
+      },
+    });
+  }
+
+  const tracksideById = new Map(
+    (project.trackside ?? []).map((object) => [object.id, object]),
+  );
+  for (const feature of buildTrackside(project.trackside ?? []).features) {
+    const source = tracksideById.get(String(feature.properties?.id ?? ""));
+    features.push({
+      ...feature,
+      properties: {
+        layer: "trackside",
+        ...feature.properties,
+        ...(source
+          ? {
+              kind: source.kind,
+              points: source.points,
+              capacity: source.capacity ?? null,
             }
           : {}),
       },

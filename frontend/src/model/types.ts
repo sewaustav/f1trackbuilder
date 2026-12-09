@@ -9,10 +9,116 @@ export type Tool =
   | "runoff"
   | "structure"
   | "pit"
-  | "pitLimit";
+  | "pitLimit"
+  | "barrier"
+  | "trackside";
 
 export type PointType = "smooth" | "corner" | "kink";
 export type ElevationMode = "terrain" | "manual" | "relative";
+
+/** Barrier kinds. A barrier is an independent map line, not tied to the track. */
+export type BarrierType = "tire" | "wall" | "tecpro";
+
+/** Free-standing barrier line. At least two points; never on the track itself. */
+export interface Barrier {
+  id: string;
+  type: BarrierType;
+  points: LatLon[];
+}
+
+export const BARRIER_TYPES: { value: BarrierType; label: string }[] = [
+  { value: "tire", label: "Шины" },
+  { value: "wall", label: "Бетонная стена" },
+  { value: "tecpro", label: "Tecpro" },
+];
+
+export const BARRIER_SPECS: Record<
+  BarrierType,
+  { label: string; color: string; description: string }
+> = {
+  tire: {
+    label: "Шины",
+    color: "#facc15",
+    description: "Связка шин: мягкий барьер для тренировочных и временных трасс.",
+  },
+  wall: {
+    label: "Бетонная стена",
+    color: "#dc2626",
+    description: "Капитальная бетонная стена с отбойником.",
+  },
+  tecpro: {
+    label: "Tecpro",
+    color: "#f97316",
+    description: "Модульный барьер Tecpro: гасит энергию удара и собирается секциями.",
+  },
+};
+
+/** A barrier line needs at least two placement points. */
+export const MIN_BARRIER_POINTS = 2;
+
+/** A trackside polygon needs at least three outline vertices. */
+export const MIN_TRACKSIDE_POINTS = 3;
+
+/** Upper guard for a trackside polygon; complex buildings can use many vertices. */
+export const MAX_TRACKSIDE_POINTS = 128;
+
+/** Trackside infrastructure kinds. All of them are drawn as polygons. */
+export type TracksideKind =
+  | "stand"
+  | "generalAdmission"
+  | "pitBuilding"
+  | "teamBuilding"
+  | "mediaCenter"
+  | "serviceBuilding";
+
+export interface TracksideKindDef {
+  value: TracksideKind;
+  label: string;
+  color: string;
+  /** Whether the inspector exposes a spectators capacity field. */
+  capacity?: boolean;
+}
+
+export const TRACKSIDE_KINDS: TracksideKindDef[] = [
+  { value: "stand", label: "Трибуна", color: "#38bdf8", capacity: true },
+  {
+    value: "generalAdmission",
+    label: "Зона свободного размещения",
+    color: "#facc15",
+    capacity: true,
+  },
+  { value: "pitBuilding", label: "Здание боксов", color: "#a78bfa" },
+  { value: "teamBuilding", label: "Здания команд", color: "#22c55e" },
+  { value: "mediaCenter", label: "Медиацентр", color: "#fb923c" },
+  { value: "serviceBuilding", label: "Служебные постройки", color: "#94a3b8" },
+];
+
+/** Stands and general-admission zones carry a spectators capacity. */
+export function tracksideHasCapacity(kind: TracksideKind): boolean {
+  return kind === "stand" || kind === "generalAdmission";
+}
+
+export function tracksideKindSpec(kind: TracksideKind): TracksideKindDef {
+  return TRACKSIDE_KINDS.find((item) => item.value === kind) ?? TRACKSIDE_KINDS[0];
+}
+
+/**
+ * Infrastructure placed anywhere on the map as a closed polygon. Every kind —
+ * stands, general-admission zones and buildings — has area, so all of them use
+ * at least three outline vertices. Capacity only applies to spectator objects.
+ */
+export interface TracksideObject {
+  id: string;
+  kind: TracksideKind;
+  /** Closed outline, at least three vertices. */
+  points: LatLon[];
+  /** Spectators capacity; meaningful for stands and general admission. */
+  capacity?: number;
+}
+
+export type TracksideObjectDraft = Omit<TracksideObject, "id">;
+
+export type TracksideObjectPatch = Partial<Omit<TracksideObject, "id">>;
 
 /**
  * Kerb catalogue. FIA-style naming is intentionally broad: from flat painted
@@ -139,15 +245,22 @@ export const KERB_SIDES: { value: KerbSide; label: string }[] = [
   { value: "both", label: "С двух сторон" },
 ];
 
-export type RunOffType = "asphalt" | "gravel" | "grass" | "barrier";
+export type RunOffType = "asphalt" | "grass" | "sand" | "gravel" | "dirt";
+
+/** One side of a run-off section: surface type plus its width in metres. */
+export interface RunOffSide {
+  type: RunOffType;
+  widthM: number;
+}
 
 export interface RunOffSection {
   id: string;
-  type: RunOffType;
-  side: KerbSide;
   startS: number;
   endS: number;
-  widthM: number;
+  /** Left run-off, when present. */
+  left?: RunOffSide;
+  /** Right run-off, when present. */
+  right?: RunOffSide;
 }
 
 export interface RunOffSpec {
@@ -163,9 +276,10 @@ export interface RunOffSpec {
 
 export const RUNOFF_TYPES: { value: RunOffType; label: string }[] = [
   { value: "asphalt", label: "Асфальт" },
-  { value: "gravel", label: "Гравий" },
   { value: "grass", label: "Трава" },
-  { value: "barrier", label: "Барьер / стена" },
+  { value: "sand", label: "Песок" },
+  { value: "gravel", label: "Гравий" },
+  { value: "dirt", label: "Грунт" },
 ];
 
 export const RUNOFF_SPECS: Record<RunOffType, RunOffSpec> = {
@@ -177,14 +291,6 @@ export const RUNOFF_SPECS: Record<RunOffType, RunOffSpec> = {
     grip: 1,
     description: "Асфальтовая зона вылета, немного расширяет идеальную траекторию.",
   },
-  gravel: {
-    label: "Гравий",
-    widthM: 10,
-    color: "#c2a878",
-    allowanceM: 0,
-    grip: 0.55,
-    description: "Гравийная ловушка: траектория не использует её штатно.",
-  },
   grass: {
     label: "Трава",
     widthM: 8,
@@ -193,13 +299,29 @@ export const RUNOFF_SPECS: Record<RunOffType, RunOffSpec> = {
     grip: 0.4,
     description: "Травяная зона с низким сцеплением.",
   },
-  barrier: {
-    label: "Барьер / стена",
-    widthM: 2,
-    color: "#dc2626",
-    allowanceM: -0.4,
-    grip: 0.2,
-    description: "Отбойник или стена: сужает доступную траекторию.",
+  sand: {
+    label: "Песок",
+    widthM: 10,
+    color: "#d9c48f",
+    allowanceM: 0,
+    grip: 0.35,
+    description: "Песчаная ловушка: сильно замедляет вылетевшую машину.",
+  },
+  gravel: {
+    label: "Гравий",
+    widthM: 10,
+    color: "#c2a878",
+    allowanceM: 0,
+    grip: 0.55,
+    description: "Гравийная ловушка: траектория не использует её штатно.",
+  },
+  dirt: {
+    label: "Грунт",
+    widthM: 8,
+    color: "#8b5e3c",
+    allowanceM: 0,
+    grip: 0.5,
+    description: "Грунтовая зона вылета с невысоким сцеплением.",
   },
 };
 
@@ -336,6 +458,10 @@ export interface TrackProject {
   lineSettings?: RacingLineSettings;
   units: "metric";
   view?: { center: [number, number]; zoom: number };
+  /** Barrier placements anywhere on the map, independent of the track. */
+  barriers?: Barrier[];
+  /** Trackside infrastructure placed anywhere on the map. */
+  trackside?: TracksideObject[];
 }
 
 export interface LatLon {

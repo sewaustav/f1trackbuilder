@@ -286,6 +286,30 @@ select {
   border-top: 0;
 }
 
+.profile-panel.placement-open {
+  flex-basis: 520px;
+}
+
+.profile-placement {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 12px;
+  padding: 0 12px;
+  max-height: 340px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--line);
+}
+
+.profile-placement .panel-section {
+  border-bottom: 0;
+}
+
+.profile-placement .panel-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
 .profile-toolbar {
   display: flex;
   align-items: center;
@@ -341,6 +365,9 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   white-space: nowrap;
 }
 
@@ -1181,6 +1208,12 @@ select {
   padding: 14px 16px 16px;
 }
 
+.panel-compact-row {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 16px 0;
+}
+
 .panel-body.hint p {
   margin: 0;
   color: var(--muted);
@@ -1556,6 +1589,15 @@ kbd {
     flex-basis: 236px;
   }
 
+  .profile-panel.placement-open {
+    flex-basis: 70vh;
+  }
+
+  .profile-placement {
+    grid-template-columns: 1fr;
+    max-height: 46vh;
+  }
+
   .export-controls select {
     display: none;
   }
@@ -1700,6 +1742,55 @@ kbd {
 .kerb-row-controls .field input {
   height: 26px;
   font-size: 11px;
+}
+
+.place-button {
+  width: 100%;
+}
+
+.place-button.active {
+  color: #fff;
+  border-color: rgba(225, 6, 0, 0.6);
+  background: rgba(225, 6, 0, 0.16);
+}
+
+.runoff-side {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+
+.runoff-side-toggle {
+  font-size: 11px;
+}
+
+.runoff-side-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  align-items: end;
+}
+
+.runoff-side-controls select {
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  outline: none;
+  font-size: 11px;
+}
+
+.runoff-side-controls select:focus {
+  border-color: var(--red);
+}
+
+.runoff-side-empty {
+  font-size: 10px;
+  color: var(--muted);
 }
 
 .warning-list {

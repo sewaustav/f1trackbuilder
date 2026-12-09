@@ -8,14 +8,22 @@ import type {
 
 import {
   KERB_SPECS,
+  MIN_BARRIER_POINTS,
+  MIN_TRACKSIDE_POINTS,
   RUNOFF_SPECS,
+  tracksideHasCapacity,
+  tracksideKindSpec,
+  type Barrier,
+  type BarrierType,
   type KerbSection,
   type KerbSide,
   type KerbType,
+  type LatLon,
   type RunOffSection,
   type RunOffType,
   type TrackStructure,
   type TrackStructureKind,
+  type TracksideObject,
 } from "../model/types";
 
 const DEG = Math.PI / 180;
@@ -389,6 +397,87 @@ export interface DistanceRange {
   endS: number;
 }
 
+export interface BarrierShapeProperties {
+  id: string;
+  type: BarrierType;
+}
+
+export interface TracksideShapeProperties {
+  id: string;
+  kind: TracksideObject["kind"];
+  capacity: number | null;
+  label: string;
+}
+
+/**
+ * Barrier lines placed anywhere on the map. Barriers are independent of the
+ * track, so they are rendered as polylines with at least two placement points
+ * whose colour follows the barrier type (tires / concrete wall / Tecpro).
+ */
+export function buildBarriers(
+  barriers: Barrier[],
+): FeatureCollection<LineString, BarrierShapeProperties> {
+  const features: Feature<LineString, BarrierShapeProperties>[] = [];
+  for (const barrier of barriers) {
+    const coordinates = barrierPoints(barrier.points);
+    if (coordinates.length < MIN_BARRIER_POINTS) continue;
+    features.push({
+      type: "Feature",
+      properties: { id: barrier.id, type: barrier.type },
+      geometry: { type: "LineString", coordinates },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+function barrierPoints(points: LatLon[] | undefined): [number, number][] {
+  const coordinates: [number, number][] = [];
+  for (const point of points ?? []) {
+    if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) continue;
+    coordinates.push([point.lon, point.lat]);
+  }
+  return coordinates;
+}
+
+/**
+ * Trackside infrastructure placed anywhere on the map as a closed polygon.
+ * Stands, general-admission zones and all building kinds use at least three
+ * outline vertices; the ring is closed automatically for rendering.
+ */
+export function buildTrackside(
+  objects: TracksideObject[],
+): FeatureCollection<Polygon, TracksideShapeProperties> {
+  const features: Feature<Polygon, TracksideShapeProperties>[] = [];
+  for (const object of objects) {
+    const coordinates = tracksideRing(object.points);
+    if (coordinates.length < MIN_TRACKSIDE_POINTS) continue;
+    features.push({
+      type: "Feature",
+      properties: {
+        id: object.id,
+        kind: object.kind,
+        capacity: tracksideHasCapacity(object.kind)
+          ? (object.capacity ?? null)
+          : null,
+        label: tracksideKindSpec(object.kind).label,
+      },
+      geometry: { type: "Polygon", coordinates: [coordinates] },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+function tracksideRing(points: LatLon[] | undefined): [number, number][] {
+  const ring: [number, number][] = [];
+  for (const point of points ?? []) {
+    if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) continue;
+    ring.push([point.lon, point.lat]);
+  }
+  if (ring.length < MIN_TRACKSIDE_POINTS) return [];
+  ring.push(ring[0]);
+  return ring;
+}
+
 /**
  * Stations inside a distance range, kept in travel order. A range with
  * `endS < startS` wraps through the finish line on closed circuits.
@@ -475,13 +564,15 @@ export function buildKerbs(
 export interface RunoffShapeProperties {
   id: string;
   type: RunOffType;
-  side: KerbSide;
+  side: "left" | "right";
+  widthM: number;
 }
 
 /**
  * Run-off ribbons real metres wide between the track edge and the outer edge
  * of the run-off zone. Kerbs render above them, matching how real circuits are
- * layered (track -> run-off -> kerb).
+ * layered (track -> run-off -> kerb). Each side of a section has its own
+ * surface type and width.
  */
 export function buildRunoffs(
   stations: ShapeStation[],
@@ -494,14 +585,18 @@ export function buildRunoffs(
   }
 
   for (const section of sections) {
-    const spec = RUNOFF_SPECS[section.type];
-    if (!spec) continue;
-    const widthM = section.widthM > 0 ? section.widthM : spec.widthM;
-    const sides: ("left" | "right")[] =
-      section.side === "both" ? ["left", "right"] : [section.side];
     const ordered = orderedSectionStations(stations, section, closed);
+    const sides: { side: "left" | "right" }[] = [
+      { side: "left" },
+      { side: "right" },
+    ];
 
-    for (const side of sides) {
+    for (const { side } of sides) {
+      const runoff = section[side];
+      if (!runoff) continue;
+      const spec = RUNOFF_SPECS[runoff.type];
+      if (!spec) continue;
+      const widthM = runoff.widthM > 0 ? runoff.widthM : spec.widthM;
       const sign = side === "right" ? 1 : -1;
       const inner: [number, number][] = [];
       const outer: [number, number][] = [];
@@ -522,7 +617,7 @@ export function buildRunoffs(
       ring.push(ring[0]);
       features.push({
         type: "Feature",
-        properties: { id: section.id, type: section.type, side },
+        properties: { id: section.id, type: runoff.type, side, widthM },
         geometry: { type: "Polygon", coordinates: [ring] },
       });
     }

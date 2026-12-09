@@ -19,10 +19,14 @@ export function runoffAllowanceAt(
   let right = 0;
   for (const runoff of runoffs) {
     if (!sectionCovers(s, runoff)) continue;
-    const spec = RUNOFF_SPECS[runoff.type];
-    if (!spec) continue;
-    if (runoff.side === "left" || runoff.side === "both") left += spec.allowanceM;
-    if (runoff.side === "right" || runoff.side === "both") right += spec.allowanceM;
+    for (const side of ["left", "right"] as const) {
+      const edge = runoff[side];
+      if (!edge) continue;
+      const spec = RUNOFF_SPECS[edge.type];
+      if (!spec) continue;
+      if (side === "left") left += spec.allowanceM;
+      else right += spec.allowanceM;
+    }
   }
   return { left, right };
 }
@@ -47,9 +51,13 @@ export function runoffGripAt(s: number, runoffs: RunOffSection[]): number | null
   let bestWidth = 0;
   for (const runoff of runoffs) {
     if (!sectionCovers(s, runoff)) continue;
-    if (runoff.widthM > bestWidth) {
-      best = runoff.type;
-      bestWidth = runoff.widthM;
+    for (const side of ["left", "right"] as const) {
+      const edge = runoff[side];
+      if (!edge) continue;
+      if (edge.widthM > bestWidth) {
+        best = edge.type;
+        bestWidth = edge.widthM;
+      }
     }
   }
   return best ? RUNOFF_SPECS[best].grip : null;

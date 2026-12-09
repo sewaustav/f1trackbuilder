@@ -132,3 +132,120 @@ func TestServiceConcurrencyAndPolicy(t *testing.T) {
 		t.Fatalf("get after delete error = %v, want ErrNotFound", err)
 	}
 }
+
+func TestServiceSaveAcceptsTracksideBarriersAndRejectsInvalid(t *testing.T) {
+	ctx := context.Background()
+	service, actorID := newTestService(t)
+	projectID := uuid.New()
+
+	created, err := service.Create(ctx, actorID, projectID, "Infrastructure",
+		json.RawMessage(`{"schemaVersion":1,"points":[]}`))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	valid := json.RawMessage(`{
+		"schemaVersion":1,
+		"points":[],
+		"barriers":[{"id":"barrier-1","type":"tecpro","points":[{"lat":47.578,"lon":19.04},{"lat":47.5781,"lon":19.0405}]}],
+		"trackside":[
+			{"id":"stand-1","kind":"stand","capacity":3000,"points":[{"lat":47.579,"lon":19.041},{"lat":47.5791,"lon":19.0415},{"lat":47.5792,"lon":19.042}]},
+			{"id":"pit-1","kind":"pitBuilding","points":[{"lat":47.58,"lon":19.042},{"lat":47.5801,"lon":19.0425},{"lat":47.5802,"lon":19.043}]}
+		]
+	}`)
+	updated, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Infrastructure",
+		Data:             valid,
+		ExpectedRevision: &created.Project.Revision,
+	})
+	if err != nil {
+		t.Fatalf("save with barriers and trackside: %v", err)
+	}
+	if updated.Project.Revision != created.Project.Revision+1 {
+		t.Fatalf("revision = %d, want %d", updated.Project.Revision, created.Project.Revision+1)
+	}
+
+	longBarrier := json.RawMessage(`{
+		"schemaVersion":1,
+		"points":[],
+		"barriers":[{"id":"barrier-1","type":"tecpro","points":[{"lat":47.578,"lon":19.04},{"lat":47.5781,"lon":19.0405},{"lat":47.5782,"lon":19.041},{"lat":47.5783,"lon":19.0415}]}],
+		"trackside":[{"id":"stand-1","kind":"stand","capacity":3000,"points":[{"lat":47.579,"lon":19.041},{"lat":47.5791,"lon":19.0415},{"lat":47.5792,"lon":19.042},{"lat":47.5793,"lon":19.0425}]}]
+	}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Infrastructure long",
+		Data:             longBarrier,
+		ExpectedRevision: &updated.Project.Revision,
+	}); err != nil {
+		t.Fatalf("save with long barrier chain and multi-vertex trackside: %v", err)
+	}
+
+	badBarrier := json.RawMessage(`{"schemaVersion":1,"barriers":[{"id":"barrier-1","type":"mystery","points":[{"lat":47.578,"lon":19.04},{"lat":47.5781,"lon":19.0405}]}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Bad barrier",
+		Data:             badBarrier,
+		ExpectedRevision: &updated.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("invalid barrier error = %v, want ErrValidation", err)
+	}
+
+	shortBarrier := json.RawMessage(`{"schemaVersion":1,"barriers":[{"id":"barrier-1","type":"wall","points":[{"lat":47.578,"lon":19.04}]}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Short barrier",
+		Data:             shortBarrier,
+		ExpectedRevision: &updated.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("single-point barrier error = %v, want ErrValidation", err)
+	}
+
+	badTrackside := json.RawMessage(`{"schemaVersion":1,"trackside":[{"id":"post-1","kind":"","points":[{"lat":47.578,"lon":19.04},{"lat":47.5781,"lon":19.0405},{"lat":47.5782,"lon":19.041}]}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Bad trackside",
+		Data:             badTrackside,
+		ExpectedRevision: &updated.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("invalid trackside error = %v, want ErrValidation", err)
+	}
+
+	legacyTrackside := json.RawMessage(`{"schemaVersion":1,"trackside":[{"id":"stand-1","kind":"stand","lat":47.579,"lon":19.041,"capacity":3000}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Legacy trackside",
+		Data:             legacyTrackside,
+		ExpectedRevision: &updated.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("point-format trackside error = %v, want ErrValidation", err)
+	}
+
+	badBuilding := json.RawMessage(`{"schemaVersion":1,"trackside":[{"id":"pit-1","kind":"pitBuilding","points":[{"lat":47.58,"lon":19.042},{"lat":47.5801,"lon":19.0425}]}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Bad building",
+		Data:             badBuilding,
+		ExpectedRevision: &updated.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("two-point building error = %v, want ErrValidation", err)
+	}
+
+	missingCoords := json.RawMessage(`{"schemaVersion":1,"barriers":[{"id":"barrier-1","type":"wall","s":12.5}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Legacy barrier",
+		Data:             missingCoords,
+		ExpectedRevision: &updated.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("barrier without coordinates error = %v, want ErrValidation", err)
+	}
+}

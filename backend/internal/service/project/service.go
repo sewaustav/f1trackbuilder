@@ -307,9 +307,87 @@ func normalizePayload(name string, data json.RawMessage) (normalizedPayload, err
 		)
 	}
 
+	if err := validateEditorSections(data); err != nil {
+		return normalizedPayload{}, err
+	}
+
 	return normalizedPayload{
 		name:          name,
 		data:          data,
 		schemaVersion: schemaVersion,
 	}, nil
+}
+
+var validBarrierTypes = map[string]bool{
+	"tire":   true,
+	"wall":   true,
+	"tecpro": true,
+}
+
+const (
+	minBarrierPoints   = 2
+	minTracksidePoints = 3
+)
+
+var validTracksideKinds = map[string]bool{
+	"stand":            true,
+	"generalAdmission": true,
+	"pitBuilding":      true,
+	"teamBuilding":     true,
+	"mediaCenter":      true,
+	"serviceBuilding":  true,
+}
+
+func validLatLon(lat, lon *float64) bool {
+	if lat == nil || lon == nil {
+		return false
+	}
+	return *lat >= -90 && *lat <= 90 && *lon >= -180 && *lon <= 180
+}
+
+func validPoints(points []model.LatLon, min int) bool {
+	if len(points) < min {
+		return false
+	}
+	for i := range points {
+		if !validLatLon(points[i].Lat, points[i].Lon) {
+			return false
+		}
+	}
+	return true
+}
+
+// validateEditorSections accepts the optional editor-content sections that the
+// backend stores inside the project payload (the GeoJSON container saved as
+// f1tb.project): barrier lines and trackside infrastructure placed anywhere on
+// the map. Sections are additive and optional; schemaVersion stays untouched
+// because unknown optional keys do not break existing clients.
+func validateEditorSections(data json.RawMessage) error {
+	var editor struct {
+		Barriers  []model.Barrier         `json:"barriers"`
+		Trackside []model.TracksideObject `json:"trackside"`
+	}
+	if err := json.Unmarshal(data, &editor); err != nil {
+		return apperrors.New(apperrors.ErrValidation, "invalid_project", "data must be a JSON object")
+	}
+
+	for i := range editor.Barriers {
+		barrier := &editor.Barriers[i]
+		if barrier.ID == "" || barrier.Type == "" || !validBarrierTypes[barrier.Type] ||
+			!validPoints(barrier.Points, minBarrierPoints) {
+			return apperrors.New(
+				apperrors.ErrValidation, "invalid_barrier", "invalid barrier entry",
+			)
+		}
+	}
+	for i := range editor.Trackside {
+		object := &editor.Trackside[i]
+		if object.ID == "" || !validTracksideKinds[object.Kind] ||
+			!validPoints(object.Points, minTracksidePoints) || object.Capacity < 0 {
+			return apperrors.New(
+				apperrors.ErrValidation, "invalid_trackside", "invalid trackside object",
+			)
+		}
+	}
+	return nil
 }

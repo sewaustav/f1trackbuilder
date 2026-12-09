@@ -50,6 +50,36 @@ type ProjectSummary struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
+// LatLon is a single absolute map coordinate used by barrier lines and
+// building polygons in the editor payload.
+type LatLon struct {
+	Lat *float64 `json:"lat"`
+	Lon *float64 `json:"lon"`
+}
+
+// Barrier is a barrier line placed anywhere on the map inside the project
+// editor payload (the GeoJSON container stored as f1tb.project). Barriers are
+// independent of the track and stored as a polyline with at least two points.
+// Type is one of: "tire" (tyres), "wall" (concrete wall) and "tecpro" (modular
+// energy-absorbing barrier).
+type Barrier struct {
+	ID     string   `json:"id"`
+	Type   string   `json:"type"`
+	Points []LatLon `json:"points"`
+}
+
+// TracksideObject covers infrastructure placed anywhere on the map: stands,
+// general-admission zones, pit buildings, team buildings, media centres and
+// service buildings. Every kind is a polygon with at least three vertices.
+// `capacity` is only meaningful for stands and general-admission zones. New
+// kinds are added additively, so unknown keys stay ignored by older clients.
+type TracksideObject struct {
+	ID       string   `json:"id"`
+	Kind     string   `json:"kind"`
+	Points   []LatLon `json:"points"`
+	Capacity int      `json:"capacity,omitempty"`
+}
+
 const (
 	RoleOwner  = "owner"
 	RoleEditor = "editor"

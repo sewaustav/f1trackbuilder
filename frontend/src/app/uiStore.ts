@@ -1,10 +1,14 @@
 import { create } from "zustand";
 
 import type {
+  BarrierType,
   KerbType,
+  LatLon,
   RunOffType,
   TrackStructureKind,
+  TracksideKind,
 } from "../model/types";
+import { BARRIER_SPECS, RUNOFF_SPECS, TRACKSIDE_KINDS } from "../model/types";
 
 export type BaseLayer = "street" | "satellite";
 
@@ -21,6 +25,12 @@ interface UiStore {
   kerbType: KerbType;
   runoffType: RunOffType;
   structureKind: TrackStructureKind;
+  barrierType: BarrierType;
+  tracksideKind: TracksideKind;
+  /** Points of the barrier chain being drawn. */
+  barrierDraft: LatLon[];
+  /** Vertices of the trackside polygon being drawn. */
+  tracksideDraft: LatLon[];
   notice: string | null;
   setBaseLayer: (layer: BaseLayer) => void;
   toggleRacingLine: () => void;
@@ -36,6 +46,14 @@ interface UiStore {
   setKerbType: (type: KerbType) => void;
   setRunoffType: (type: RunOffType) => void;
   setStructureKind: (kind: TrackStructureKind) => void;
+  setBarrierType: (type: BarrierType) => void;
+  setTracksideKind: (kind: TracksideKind) => void;
+  addBarrierDraftPoint: (point: LatLon) => void;
+  clearBarrierDraft: () => void;
+  addTracksideDraftPoint: (point: LatLon) => void;
+  clearTracksideDraft: () => void;
+  /** Hide both editor panels so the map is unobstructed while placing objects. */
+  collapsePanels: () => void;
   showNotice: (message: string) => void;
   clearNotice: () => void;
 }
@@ -53,6 +71,8 @@ interface PersistedUi {
   kerbType?: KerbType;
   runoffType?: RunOffType;
   structureKind?: TrackStructureKind;
+  barrierType?: BarrierType;
+  tracksideKind?: TracksideKind;
 }
 
 function loadPersisted(): PersistedUi {
@@ -83,6 +103,8 @@ function persist(state: UiStore) {
         kerbType: state.kerbType,
         runoffType: state.runoffType,
         structureKind: state.structureKind,
+        barrierType: state.barrierType,
+        tracksideKind: state.tracksideKind,
       }),
     );
   } catch {
@@ -93,7 +115,18 @@ function persist(state: UiStore) {
 let noticeTimer: number | undefined;
 
 const persisted = loadPersisted();
-const wideScreen = typeof window === "undefined" ? true : window.innerWidth >= 900;
+
+function storedBarrierType(value: BarrierType | undefined): BarrierType {
+  return value && value in BARRIER_SPECS ? value : "wall";
+}
+
+function storedRunoffType(value: RunOffType | undefined): RunOffType {
+  return value && value in RUNOFF_SPECS ? value : "asphalt";
+}
+
+function storedTracksideKind(value: TracksideKind | undefined): TracksideKind {
+  return TRACKSIDE_KINDS.some((kind) => kind.value === value) ? value! : "stand";
+}
 
 export const useUiStore = create<UiStore>((set) => {
   const update = (patch: Partial<UiStore>) =>
@@ -109,14 +142,18 @@ export const useUiStore = create<UiStore>((set) => {
     showPoints: persisted.showPoints ?? true,
     showElevation: persisted.showElevation ?? false,
     showBanking: persisted.showBanking ?? false,
-    rightPanelOpen: persisted.rightPanelOpen ?? wideScreen,
-    bottomPanelOpen: persisted.bottomPanelOpen ?? true,
+    rightPanelOpen: persisted.rightPanelOpen ?? false,
+    bottomPanelOpen: persisted.bottomPanelOpen ?? false,
     telemetryOpen: false,
     // Auto-sync is opt-in: local-first by default.
     autoSync: persisted.autoSync ?? false,
     kerbType: persisted.kerbType ?? "painted",
-    runoffType: persisted.runoffType ?? "asphalt",
+    runoffType: storedRunoffType(persisted.runoffType),
     structureKind: persisted.structureKind ?? "bridge",
+    barrierType: storedBarrierType(persisted.barrierType),
+    tracksideKind: storedTracksideKind(persisted.tracksideKind),
+    barrierDraft: [],
+    tracksideDraft: [],
     notice: null,
     setBaseLayer: (baseLayer) => set({ baseLayer }),
     toggleRacingLine: () =>
@@ -145,6 +182,15 @@ export const useUiStore = create<UiStore>((set) => {
     setKerbType: (kerbType) => update({ kerbType }),
     setRunoffType: (runoffType) => update({ runoffType }),
     setStructureKind: (structureKind) => update({ structureKind }),
+    setBarrierType: (barrierType) => update({ barrierType }),
+    setTracksideKind: (tracksideKind) => update({ tracksideKind }),
+    addBarrierDraftPoint: (point) =>
+      set((state) => ({ barrierDraft: [...state.barrierDraft, point] })),
+    clearBarrierDraft: () => set({ barrierDraft: [] }),
+    addTracksideDraftPoint: (point) =>
+      set((state) => ({ tracksideDraft: [...state.tracksideDraft, point] })),
+    clearTracksideDraft: () => set({ tracksideDraft: [] }),
+    collapsePanels: () => update({ rightPanelOpen: false, bottomPanelOpen: false }),
     showNotice: (notice) => {
       window.clearTimeout(noticeTimer);
       set({ notice });

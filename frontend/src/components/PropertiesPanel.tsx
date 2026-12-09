@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
 import { runHomologation } from "../analysis/homologation";
 import { useUiStore } from "../app/uiStore";
@@ -26,39 +28,7 @@ import {
   type TrackStructureKind,
 } from "../model/types";
 import { formatLength } from "../utils/format";
-
-interface NumberFieldProps {
-  label: string;
-  value: number | null;
-  step?: number;
-  min?: number;
-  max?: number;
-  suffix?: string;
-  onChange: (value: number) => void;
-}
-
-function NumberField({ label, value, step = 1, min, max, suffix, onChange }: NumberFieldProps) {
-  return (
-    <label className="field">
-      <span className="field-label">{label}</span>
-      <span className="field-input">
-        <input
-          type="number"
-          value={value ?? ""}
-          step={step}
-          min={min}
-          max={max}
-          onChange={(e) => {
-            const parsed = Number(e.target.value);
-            if (!Number.isFinite(parsed)) return;
-            onChange(parsed);
-          }}
-        />
-        {suffix ? <span className="field-suffix">{suffix}</span> : null}
-      </span>
-    </label>
-  );
-}
+import { NumberField } from "./NumberField";
 
 export function PropertiesPanel() {
   const point = useProjectStore(selectSelectedPoint);
@@ -84,6 +54,7 @@ export function PropertiesPanel() {
   const deleteKerb = useProjectStore((s) => s.deleteKerb);
   const selectKerb = useProjectStore((s) => s.selectKerb);
   const updateRunoff = useProjectStore((s) => s.updateRunoff);
+  const setRunoffSide = useProjectStore((s) => s.setRunoffSide);
   const deleteRunoff = useProjectStore((s) => s.deleteRunoff);
   const selectRunoff = useProjectStore((s) => s.selectRunoff);
   const updateStructure = useProjectStore((s) => s.updateStructure);
@@ -100,6 +71,7 @@ export function PropertiesPanel() {
   const structureKind = useUiStore((s) => s.structureKind);
   const setStructureKind = useUiStore((s) => s.setStructureKind);
   const toggleRightPanel = useUiStore((s) => s.toggleRightPanel);
+  const [listsCollapsed, setListsCollapsed] = useState(false);
   const analysis = useTrackAnalysis();
 
   const index = point ? points.findIndex((p) => p.id === point.id) + 1 : 0;
@@ -192,6 +164,16 @@ export function PropertiesPanel() {
         <h2 className="panel-title">
           {point ? `Точка ${index} / ${points.length}` : "Свойства"}
         </h2>
+        <div className="panel-compact-row">
+          <button
+            type="button"
+            className="ghost-button small"
+            onClick={() => setListsCollapsed((collapsed) => !collapsed)}
+            title="Свернуть длинные списки поребриков, вылетов, сооружений, проверок и поворотов"
+          >
+            {listsCollapsed ? "Развернуть списки" : "Свернуть списки"}
+          </button>
+        </div>
 
         {point ? (
           <div className="panel-body">
@@ -391,6 +373,8 @@ export function PropertiesPanel() {
             </p>
             {kerbs.length === 0 ? (
               <p className="corner-empty">Поребриков пока нет.</p>
+            ) : listsCollapsed ? (
+              <p className="panel-hint">Список свёрнут · {kerbs.length}</p>
             ) : (
               <div className="kerb-list">
                 {kerbs.map((kerb, i) => {
@@ -475,7 +459,7 @@ export function PropertiesPanel() {
           <h2 className="panel-title">Зоны вылета · {runoffs.length}</h2>
           <div className="panel-body">
             <label className="field">
-              <span className="field-label">Тип новой зоны</span>
+              <span className="field-label">Тип для новых зон</span>
               <select
                 value={runoffType}
                 onChange={(e) => setRunoffType(e.target.value as RunOffType)}
@@ -488,15 +472,26 @@ export function PropertiesPanel() {
               </select>
             </label>
             <p className="panel-hint">
-              Инструмент <kbd>O</kbd>: два клика задают участок. Асфальт немного
-              расширяет идеальную траекторию, гравий и трава — нет, барьер сужает.
+              Инструмент <kbd>O</kbd>: два клика задают участок. После этого укажи
+              тип и ширину отдельно для левой и правой стороны — стороны можно
+              включать независимо.
             </p>
             {runoffs.length === 0 ? (
               <p className="corner-empty">Зон вылета пока нет.</p>
+            ) : listsCollapsed ? (
+              <p className="panel-hint">Список свёрнут · {runoffs.length}</p>
             ) : (
               <div className="kerb-list">
                 {runoffs.map((runoff, i) => {
-                  const spec = RUNOFF_SPECS[runoff.type];
+                  const sides = (["left", "right"] as const).map((side) => {
+                    const edge = runoff[side];
+                    return edge
+                      ? `${side === "left" ? "Слева" : "Справа"}: ${
+                          RUNOFF_SPECS[edge.type].label
+                        } ${edge.widthM.toFixed(0)} м`
+                      : null;
+                  });
+                  const first = runoff.left ?? runoff.right;
                   return (
                     <div
                       key={runoff.id}
@@ -507,10 +502,16 @@ export function PropertiesPanel() {
                       <div className="kerb-row-top">
                         <span
                           className="kerb-swatch"
-                          style={{ background: spec.color }}
+                          style={{
+                            background: first
+                              ? RUNOFF_SPECS[first.type].color
+                              : "transparent",
+                          }}
                         />
                         <b>Зона {i + 1}</b>
-                        <span className="kerb-side">{runoff.widthM.toFixed(0)} м</span>
+                        <span className="kerb-side">
+                          {Math.round(runoff.endS - runoff.startS)} м
+                        </span>
                         <button
                           type="button"
                           className="kerb-delete"
@@ -526,53 +527,20 @@ export function PropertiesPanel() {
                       <div className="kerb-row-meta">
                         {Math.round(runoff.startS)}–{Math.round(runoff.endS)} м
                         {runoff.endS < runoff.startS ? " · через финиш" : ""} ·{" "}
-                        {spec.label} · {spec.grip.toFixed(2)} сцепление
-                      </div>
-                      <div
-                        className="kerb-row-controls"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <select
-                          value={runoff.type}
-                          onChange={(e) =>
-                            updateRunoff(runoff.id, {
-                              type: e.target.value as RunOffType,
-                            })
-                          }
-                          title="Тип покрытия"
-                        >
-                          {RUNOFF_TYPES.map((t) => (
-                            <option key={t.value} value={t.value}>
-                              {t.label}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          value={runoff.side}
-                          onChange={(e) =>
-                            updateRunoff(runoff.id, { side: e.target.value as KerbSide })
-                          }
-                          title="Сторона"
-                        >
-                          {KERB_SIDES.map((s) => (
-                            <option key={s.value} value={s.value}>
-                              {s.label}
-                            </option>
-                          ))}
-                        </select>
+                        {sides.filter(Boolean).join(" · ") || "стороны не заданы"}
                       </div>
                       <div
                         className="kerb-row-controls"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <NumberField
-                          label="Ширина"
-                          value={runoff.widthM}
-                          min={1}
-                          max={60}
-                          step={0.5}
+                          label="Начало"
+                          value={runoff.startS}
+                          min={0}
+                          max={Math.max(0, Math.round(analysis.profile.lengthM))}
+                          step={5}
                           suffix="м"
-                          onChange={(widthM) => updateRunoff(runoff.id, { widthM })}
+                          onChange={(startS) => updateRunoff(runoff.id, { startS })}
                         />
                         <NumberField
                           label="Конец"
@@ -584,6 +552,70 @@ export function PropertiesPanel() {
                           onChange={(endS) => updateRunoff(runoff.id, { endS })}
                         />
                       </div>
+                      {(["left", "right"] as const).map((side) => {
+                        const edge = runoff[side];
+                        const title = side === "left" ? "Левая сторона" : "Правая сторона";
+                        return (
+                          <div
+                            key={side}
+                            className="runoff-side"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <label className="checkbox-field runoff-side-toggle">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(edge)}
+                                onChange={(e) =>
+                                  setRunoffSide(
+                                    runoff.id,
+                                    side,
+                                    e.target.checked
+                                      ? {
+                                          type: runoffType,
+                                          widthM: RUNOFF_SPECS[runoffType].widthM,
+                                        }
+                                      : null,
+                                  )
+                                }
+                              />
+                              {title}
+                            </label>
+                            {edge ? (
+                              <div className="runoff-side-controls">
+                                <select
+                                  value={edge.type}
+                                  onChange={(e) =>
+                                    setRunoffSide(runoff.id, side, {
+                                      ...edge,
+                                      type: e.target.value as RunOffType,
+                                    })
+                                  }
+                                  title="Тип покрытия"
+                                >
+                                  {RUNOFF_TYPES.map((t) => (
+                                    <option key={t.value} value={t.value}>
+                                      {t.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                <NumberField
+                                  label="Ширина"
+                                  value={edge.widthM}
+                                  min={1}
+                                  max={60}
+                                  step={0.5}
+                                  suffix="м"
+                                  onChange={(widthM) =>
+                                    setRunoffSide(runoff.id, side, { ...edge, widthM })
+                                  }
+                                />
+                              </div>
+                            ) : (
+                              <span className="runoff-side-empty">нет</span>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   );
                 })}
@@ -617,6 +649,8 @@ export function PropertiesPanel() {
             </p>
             {structures.length === 0 ? (
               <p className="corner-empty">Мостов и тоннелей пока нет.</p>
+            ) : listsCollapsed ? (
+              <p className="panel-hint">Список свёрнут · {structures.length}</p>
             ) : (
               <div className="kerb-list">
                 {structures.map((structure, i) => (
@@ -801,6 +835,8 @@ export function PropertiesPanel() {
               <p className="panel-hint">
                 Критических пересечений без моста или тоннеля не найдено.
               </p>
+            ) : listsCollapsed ? (
+              <p className="panel-hint">Предупреждений: {analysis.warnings.length}</p>
             ) : (
               <ul className="warning-list">
                 {analysis.warnings.map((warning) => (
@@ -827,17 +863,23 @@ export function PropertiesPanel() {
                 {homologation.fail} ✕
               </span>
             </div>
-            <ul className="fia-checks">
-              {homologation.checks.map((check) => (
-                <li key={check.id} className={`fia-${check.status}`}>
-                  <span className="fia-icon">
-                    {check.status === "pass" ? "✓" : check.status === "warn" ? "!" : "✕"}
-                  </span>
-                  <span className="fia-title">{check.title}</span>
-                  <span className="fia-detail">{check.detail}</span>
-                </li>
-              ))}
-            </ul>
+            {listsCollapsed ? (
+              <p className="panel-hint">
+                Проверок: {homologation.checks.length} · список свёрнут
+              </p>
+            ) : (
+              <ul className="fia-checks">
+                {homologation.checks.map((check) => (
+                  <li key={check.id} className={`fia-${check.status}`}>
+                    <span className="fia-icon">
+                      {check.status === "pass" ? "✓" : check.status === "warn" ? "!" : "✕"}
+                    </span>
+                    <span className="fia-title">{check.title}</span>
+                    <span className="fia-detail">{check.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="panel-hint">
               Это предварительный чекер: интерфейс уже разделён на правила, чтобы
               позже добавить полный регламент FIA и финальную категорию.
@@ -854,6 +896,8 @@ export function PropertiesPanel() {
               <p className="corner-empty">
                 Нет зон с радиусом меньше 250 м — трасса читается как плавная.
               </p>
+            ) : listsCollapsed ? (
+              <p className="panel-hint">Поворотов: {analysis.corners.length}</p>
             ) : (
               <div className="corner-list">
                 {analysis.corners.map((corner, i) => (
