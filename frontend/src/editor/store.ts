@@ -1,4 +1,6 @@
 import { create } from "zustand";
+
+import { useUiStore } from "../app/uiStore";
 import {
   createPoint,
   DEFAULT_CAR,
@@ -18,6 +20,8 @@ import {
   type TrackProject,
   type TrackStructure,
   type TracksideObject,
+  type TracksideObjectDraft,
+  type TracksideObjectPatch,
 } from "../model/types";
 import { closestInsert } from "../geometry/spline";
 import { getMapView } from "../map/mapRef";
@@ -109,8 +113,8 @@ interface ProjectStore {
   updateBarrier: (id: string, patch: Partial<Omit<Barrier, "id">>) => void;
   deleteBarrier: (id: string) => void;
   selectBarrier: (id: string | null) => void;
-  addTracksideObject: (object: Omit<TracksideObject, "id">) => string;
-  updateTracksideObject: (id: string, patch: Partial<Omit<TracksideObject, "id">>) => void;
+  addTracksideObject: (object: TracksideObjectDraft) => string;
+  updateTracksideObject: (id: string, patch: TracksideObjectPatch) => void;
   deleteTracksideObject: (id: string) => void;
   selectTracksideObject: (id: string | null) => void;
   addPitPoint: (lat: number, lon: number) => void;
@@ -234,7 +238,13 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   terrainSignature: null,
   terrainNonce: 0,
 
-  setTool: (tool) => set({ tool }),
+  setTool: (tool) => {
+    set({ tool });
+    // Placement drafts only exist for barrier lines / building polygons and
+    // never survive a tool switch.
+    useUiStore.getState().setBarrierDraftStart(null);
+    useUiStore.getState().clearBuildingDraft();
+  },
   setName: (name) => set({ name }),
   setProjectMeta: (meta) => set(meta),
   markDirty: () =>
@@ -463,7 +473,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
 
   addTracksideObject: (object) => {
     const state = get();
-    const section: TracksideObject = { ...object, id: crypto.randomUUID() };
+    const section = { ...object, id: crypto.randomUUID() } as TracksideObject;
     set(
       withHistory(state, {
         trackside: [...state.trackside, section],
@@ -477,7 +487,9 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     const state = get();
     set(
       withHistory(state, {
-        trackside: state.trackside.map((o) => (o.id === id ? { ...o, ...patch } : o)),
+        trackside: state.trackside.map((o) =>
+          o.id === id ? ({ ...o, ...patch } as TracksideObject) : o,
+        ),
       }) as Partial<ProjectStore>,
     );
   },

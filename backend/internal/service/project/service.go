@@ -324,6 +324,23 @@ var validBarrierTypes = map[string]bool{
 	"tecpro": true,
 }
 
+const (
+	minBarrierPoints  = 2
+	minBuildingPoints = 3
+)
+
+var validTracksidePointKinds = map[string]bool{
+	"stand":            true,
+	"generalAdmission": true,
+}
+
+var validTracksideBuildingKinds = map[string]bool{
+	"pitBuilding":     true,
+	"teamBuilding":    true,
+	"mediaCenter":     true,
+	"serviceBuilding": true,
+}
+
 func validLatLon(lat, lon *float64) bool {
 	if lat == nil || lon == nil {
 		return false
@@ -331,10 +348,22 @@ func validLatLon(lat, lon *float64) bool {
 	return *lat >= -90 && *lat <= 90 && *lon >= -180 && *lon <= 180
 }
 
+func validPoints(points []model.LatLon, min int) bool {
+	if len(points) < min {
+		return false
+	}
+	for i := range points {
+		if !validLatLon(points[i].Lat, points[i].Lon) {
+			return false
+		}
+	}
+	return true
+}
+
 // validateEditorSections accepts the optional editor-content sections that the
 // backend stores inside the project payload (the GeoJSON container saved as
-// f1tb.project): barriers and trackside infrastructure placed anywhere on the
-// map. Sections are additive and optional; schemaVersion stays untouched
+// f1tb.project): barrier lines and trackside infrastructure placed anywhere on
+// the map. Sections are additive and optional; schemaVersion stays untouched
 // because unknown optional keys do not break existing clients.
 func validateEditorSections(data json.RawMessage) error {
 	var editor struct {
@@ -348,7 +377,7 @@ func validateEditorSections(data json.RawMessage) error {
 	for i := range editor.Barriers {
 		barrier := &editor.Barriers[i]
 		if barrier.ID == "" || barrier.Type == "" || !validBarrierTypes[barrier.Type] ||
-			!validLatLon(barrier.Lat, barrier.Lon) {
+			!validPoints(barrier.Points, minBarrierPoints) {
 			return apperrors.New(
 				apperrors.ErrValidation, "invalid_barrier", "invalid barrier entry",
 			)
@@ -356,7 +385,21 @@ func validateEditorSections(data json.RawMessage) error {
 	}
 	for i := range editor.Trackside {
 		object := &editor.Trackside[i]
-		if object.ID == "" || object.Kind == "" || !validLatLon(object.Lat, object.Lon) {
+		if object.ID == "" || object.Kind == "" {
+			return apperrors.New(
+				apperrors.ErrValidation, "invalid_trackside", "invalid trackside object",
+			)
+		}
+		if validTracksidePointKinds[object.Kind] {
+			if object.Capacity < 0 || !validLatLon(object.Lat, object.Lon) {
+				return apperrors.New(
+					apperrors.ErrValidation, "invalid_trackside", "invalid trackside object",
+				)
+			}
+			continue
+		}
+		if !validTracksideBuildingKinds[object.Kind] ||
+			!validPoints(object.Points, minBuildingPoints) {
 			return apperrors.New(
 				apperrors.ErrValidation, "invalid_trackside", "invalid trackside object",
 			)

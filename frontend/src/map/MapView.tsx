@@ -4,7 +4,7 @@ import type { FeatureCollection, LineString, Point, Polygon } from "geojson";
 
 import { useProjectStore } from "../editor/store";
 import { closestInsert } from "../geometry/spline";
-import { haversineM } from "../geometry/geo";
+import { bearingDeg, haversineM } from "../geometry/geo";
 import {
   buildBankingTicks,
   buildGradeChevrons,
@@ -19,6 +19,9 @@ import {
   buildTrackSegments,
   buildBarriers,
   buildTrackside,
+  buildTracksideBuildings,
+  moveLatLon,
+  safeHalfWidth,
   type ShapeStation,
 } from "../geometry/trackShape";
 import {
@@ -32,11 +35,16 @@ import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
 import { useUiStore } from "../app/uiStore";
 import {
   DEFAULT_STRUCTURE_CLEARANCE,
+  MIN_BUILDING_POINTS,
   RUNOFF_SPECS,
+  isTracksideBuildingKind,
+  isTracksidePointKind,
   type KerbSection,
   type KerbSide,
   type RunOffSection,
   type TrackStructure,
+  type TracksideBuildingKind,
+  type TracksidePointKind,
 } from "../model/types";
 import { buildStyle } from "./style";
 import { setMap } from "./mapRef";
@@ -63,6 +71,8 @@ const PIT_SOURCE = "pit-lane";
 const PIT_LIMITER_SOURCE = "pit-limiter";
 const BARRIER_SOURCE = "barriers";
 const TRACKSIDE_SOURCE = "trackside";
+const TRACKSIDE_BUILDING_SOURCE = "trackside-buildings";
+const BUILDING_DRAFT_SOURCE = "building-draft";
 
 const OVERLAY_LAYERS = [
   "elevation-fill",
@@ -75,6 +85,20 @@ const OVERLAY_LAYERS = [
 
 function emptyCollection(): FeatureCollection {
   return { type: "FeatureCollection", features: [] };
+}
+
+function draftLine(coordinates: [number, number][]): FeatureCollection<LineString> {
+  if (coordinates.length < 2) return { type: "FeatureCollection", features: [] };
+  return {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        properties: {},
+        geometry: { type: "LineString", coordinates },
+      },
+    ],
+  };
 }
 
 function polygonFeature(coords: [number, number][]): FeatureCollection<Polygon> {
@@ -108,6 +132,40 @@ function nearestStation(
     }
   }
   return { station: best, distanceM: bestDistance };
+}
+
+/** Clicks closer than this to the first draft vertex close the building ring. */
+const BUILDING_CLOSE_M = 30;
+
+/**
+ * Barriers may not sit on the track surface. A click landing inside the track
+ * envelope is moved onto the nearest edge (the run-off side) before placement.
+ */
+function snapOffTrack(
+  analysis: { profile: { stations: ShapeStation[] } },
+  lat: number,
+  lon: number,
+): { lat: number; lon: number } | null {
+  const stations = analysis.profile.stations;
+  let best: ShapeStation | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const station of stations) {
+    const distance = haversineM(station, { lat, lon });
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = station;
+    }
+  }
+  const station = best;
+  if (!station) return null;
+  const half = safeHalfWidth(station);
+  if (bestDistance > half) return null;
+  const bearing = bearingDeg(
+    { lat: station.lat, lon: station.lon },
+    { lat, lon },
+  );
+  const snapped = moveLatLon(station.lat, station.lon, bearing, half);
+  return { lat: snapped.lat, lon: snapped.lon };
 }
 
 /** Which side of the direction of travel a point lies on. */
@@ -162,6 +220,7 @@ export function MapView() {
   const showPoints = useUiStore((s) => s.showPoints);
   const showElevation = useUiStore((s) => s.showElevation);
   const showBanking = useUiStore((s) => s.showBanking);
+  const buildingDraft = useUiStore((s) => s.buildingDraft);
 
   const analysis = useTrackAnalysis();
   const analysisRef = useRef(analysis);
@@ -182,6 +241,10 @@ export function MapView() {
       structures: buildStructures(stations, structures, closed),
       barriers: buildBarriers(barriers),
       trackside: buildTrackside(trackside),
+      buildings: buildTracksideBuildings(trackside),
+      buildingDraft: draftLine(
+        buildingDraft.map((p) => [p.lon, p.lat] as [number, number]),
+      ),
       startLine: buildTimingLine(stations, closed, startS),
       finishLine: buildTimingLine(stations, closed, finishS),
       timingMarkers: buildTimingMarkers(stations, closed, startS, finishS),
@@ -199,6 +262,7 @@ export function MapView() {
     barriers,
     trackside,
     pitLane,
+    buildingDraft,
   ]);
 
   useEffect(() => {
@@ -271,6 +335,8 @@ export function MapView() {
       map.addSource(PIT_LIMITER_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(BARRIER_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(TRACKSIDE_SOURCE, { type: "geojson", data: emptyCollection() });
+      map.addSource(TRACKSIDE_BUILDING_SOURCE, { type: "geojson", data: emptyCollection() });
+      map.addSource(BUILDING_DRAFT_SOURCE, { type: "geojson", data: emptyCollection() });
 
       map.addLayer({
         id: "track-surface",
@@ -649,11 +715,11 @@ export function MapView() {
       });
       map.addLayer({
         id: "barriers",
-        type: "circle",
+        type: "line",
         source: BARRIER_SOURCE,
+        layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-          "circle-radius": 6,
-          "circle-color": [
+          "line-color": [
             "match",
             ["get", "type"],
             "tire",
@@ -664,8 +730,8 @@ export function MapView() {
             "#f97316",
             "#e10600",
           ],
-          "circle-stroke-width": 2,
-          "circle-stroke-color": "#ffffff",
+          "line-width": 3,
+          "line-opacity": 0.95,
         },
       });
       map.addLayer({
@@ -696,15 +762,56 @@ export function MapView() {
         },
       });
       map.addLayer({
+        id: "trackside-buildings",
+        type: "fill",
+        source: TRACKSIDE_BUILDING_SOURCE,
+        paint: {
+          "fill-color": [
+            "match",
+            ["get", "kind"],
+            "stand",
+            "#38bdf8",
+            "generalAdmission",
+            "#facc15",
+            "pitBuilding",
+            "#a78bfa",
+            "teamBuilding",
+            "#22c55e",
+            "mediaCenter",
+            "#fb923c",
+            "serviceBuilding",
+            "#94a3b8",
+            "#94a3b8",
+          ],
+          "fill-opacity": 0.55,
+        },
+      });
+      map.addLayer({
+        id: "trackside-building-labels",
+        type: "symbol",
+        source: TRACKSIDE_BUILDING_SOURCE,
+        layout: {
+          "text-field": ["get", "label"],
+          "text-font": ["Open Sans Semibold"],
+          "text-size": 11,
+          "text-allow-overlap": false,
+        },
+        paint: {
+          "text-color": "#ffffff",
+          "text-halo-color": "rgba(11,13,16,0.9)",
+          "text-halo-width": 2,
+        },
+      });
+      map.addLayer({
         id: "barrier-selected",
-        type: "circle",
+        type: "line",
         source: BARRIER_SOURCE,
+        layout: { "line-cap": "round", "line-join": "round" },
         filter: ["==", ["get", "id"], ""],
         paint: {
-          "circle-radius": 10,
-          "circle-color": "rgba(0,0,0,0)",
-          "circle-stroke-width": 3,
-          "circle-stroke-color": "#22d3ee",
+          "line-color": "#22d3ee",
+          "line-width": 5,
+          "line-opacity": 0.95,
         },
       });
       map.addLayer({
@@ -718,6 +825,23 @@ export function MapView() {
           "circle-stroke-width": 3,
           "circle-stroke-color": "#22d3ee",
         },
+      });
+      map.addLayer({
+        id: "trackside-building-selected",
+        type: "fill",
+        source: TRACKSIDE_BUILDING_SOURCE,
+        filter: ["==", ["get", "id"], ""],
+        paint: {
+          "fill-color": "#22d3ee",
+          "fill-opacity": 0.35,
+        },
+      });
+      map.addLayer({
+        id: "building-draft",
+        type: "line",
+        source: BUILDING_DRAFT_SOURCE,
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#22d3ee", "line-width": 2, "line-dasharray": [4, 3] },
       });
       map.addLayer({
         id: "start-line-base",
@@ -927,12 +1051,49 @@ export function MapView() {
         return;
       }
       if (state.tool === "barrier") {
-        state.addBarrier({
-          type: useUiStore.getState().barrierType,
-          lat: e.lngLat.lat,
-          lon: e.lngLat.lng,
-        });
-        useUiStore.getState().showNotice("Барьер поставлен. Кликни ещё раз, чтобы добавить следующий.");
+        const ui = useUiStore.getState();
+        const snapped = snapOffTrack(analysisRef.current, e.lngLat.lat, e.lngLat.lng);
+        const point = snapped ?? { lat: e.lngLat.lat, lon: e.lngLat.lng };
+        const draftStart = ui.barrierDraftStart;
+        if (draftStart) {
+          state.addBarrier({
+            type: ui.barrierType,
+            points: [
+              { lat: draftStart.lat, lon: draftStart.lon },
+              { lat: point.lat, lon: point.lon },
+            ],
+          });
+          ui.setBarrierDraftStart(null);
+          ui.showNotice("Барьер-линия поставлена. Кликни ещё раз, чтобы добавить следующий.");
+        } else {
+          ui.setBarrierDraftStart({ lat: point.lat, lon: point.lon });
+          ui.showNotice("Барьер: кликни вторую точку линии…");
+        }
+        return;
+      }
+      if (state.tool === "building") {
+        const ui = useUiStore.getState();
+        const draft = ui.buildingDraft;
+        const candidate = { lat: e.lngLat.lat, lon: e.lngLat.lng };
+        const closeToFirst =
+          draft.length > 0 &&
+          draft.length >= MIN_BUILDING_POINTS &&
+          draft.some((p) => haversineM(p, candidate) < BUILDING_CLOSE_M);
+        if (closeToFirst) {
+          const ring = [...draft];
+          if (ring.length > 1 && haversineM(ring[ring.length - 1], candidate) < 1) {
+            ring.pop();
+          }
+          const kind: TracksideBuildingKind =
+            isTracksideBuildingKind(ui.tracksideKind) ? ui.tracksideKind : "pitBuilding";
+          state.addTracksideObject({ kind, points: ring.map((p) => ({ ...p })) });
+          ui.clearBuildingDraft();
+          useUiStore.getState().showNotice("Здание-полигон поставлено.");
+          return;
+        }
+        if (draft.length < 8) {
+          ui.addBuildingDraftPoint(candidate);
+        }
         return;
       }
       if (state.tool === "trackside") {
@@ -952,12 +1113,14 @@ export function MapView() {
             .showNotice("Инфраструктуру ставь вне полотна трассы");
           return;
         }
-        const kind = useUiStore.getState().tracksideKind;
+        const selectedKind = useUiStore.getState().tracksideKind;
+        const kind: TracksidePointKind =
+          isTracksidePointKind(selectedKind) ? selectedKind : "stand";
         state.addTracksideObject({
           kind,
           lat: e.lngLat.lat,
           lon: e.lngLat.lng,
-          ...(kind === "stand" ? { capacity: 5000 } : {}),
+          capacity: 5000,
         });
         useUiStore
           .getState()
@@ -1128,9 +1291,12 @@ export function MapView() {
           state.selectTracksideObject(null);
           return;
         }
-        const tracksideHits = map.queryRenderedFeatures(e.point, {
-          layers: ["trackside"],
-        });
+        const tracksideHits = [
+          ...map.queryRenderedFeatures(e.point, { layers: ["trackside"] }),
+          ...map.queryRenderedFeatures(e.point, {
+            layers: ["trackside-buildings"],
+          }),
+        ];
         if (tracksideHits.length) {
           state.selectTracksideObject(String(tracksideHits[0].properties?.id ?? ""));
           state.selectPoint(null);
@@ -1195,6 +1361,50 @@ export function MapView() {
             },
           ],
         });
+      }
+
+      if (state.tool === "barrier") {
+        const ui = useUiStore.getState();
+        const draftStart = ui.barrierDraftStart;
+        if (draftStart) {
+          const source = map.getSource(DRAFT_SOURCE) as GeoJSONSource | undefined;
+          source?.setData({
+            type: "FeatureCollection",
+            features: [
+              {
+                type: "Feature",
+                properties: {},
+                geometry: {
+                  type: "LineString",
+                  coordinates: [
+                    [draftStart.lon, draftStart.lat],
+                    [e.lngLat.lng, e.lngLat.lat],
+                  ],
+                },
+              },
+            ],
+          });
+        }
+      }
+      if (state.tool === "building") {
+        const ui = useUiStore.getState();
+        const draft = ui.buildingDraft;
+        if (draft.length >= 2) {
+          const source = map.getSource(DRAFT_SOURCE) as GeoJSONSource | undefined;
+          source?.setData({
+            type: "FeatureCollection",
+            features: [
+              {
+                type: "Feature",
+                properties: { kind: ui.tracksideKind },
+                geometry: {
+                  type: "LineString",
+                  coordinates: draft.map((p) => [p.lon, p.lat] as [number, number]),
+                },
+              },
+            ],
+          });
+        }
       }
 
       const draft = sectionDraftRef.current;
@@ -1332,6 +1542,12 @@ export function MapView() {
     (map.getSource(TRACKSIDE_SOURCE) as GeoJSONSource | undefined)?.setData(
       sources.trackside,
     );
+    (map.getSource(TRACKSIDE_BUILDING_SOURCE) as GeoJSONSource | undefined)?.setData(
+      sources.buildings,
+    );
+    (map.getSource(BUILDING_DRAFT_SOURCE) as GeoJSONSource | undefined)?.setData(
+      sources.buildingDraft,
+    );
     (map.getSource(PIT_SOURCE) as GeoJSONSource | undefined)?.setData(
       sources.pitLine,
     );
@@ -1451,6 +1667,17 @@ export function MapView() {
     const map = mapRef.current;
     if (!map) return;
     map.setFilter("trackside-selected", [
+      "==",
+      ["get", "id"],
+      selectedTracksideObjectId ?? "___none___",
+    ]);
+  }, [ready, selectedTracksideObjectId]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const map = mapRef.current;
+    if (!map) return;
+    map.setFilter("trackside-building-selected", [
       "==",
       ["get", "id"],
       selectedTracksideObjectId ?? "___none___",

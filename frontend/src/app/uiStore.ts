@@ -3,6 +3,7 @@ import { create } from "zustand";
 import type {
   BarrierType,
   KerbType,
+  LatLon,
   RunOffType,
   TrackStructureKind,
   TracksideKind,
@@ -26,6 +27,10 @@ interface UiStore {
   structureKind: TrackStructureKind;
   barrierType: BarrierType;
   tracksideKind: TracksideKind;
+  /** First clicked point of a barrier line, awaiting the second click. */
+  barrierDraftStart: LatLon | null;
+  /** Vertices of the building polygon being drawn. */
+  buildingDraft: LatLon[];
   notice: string | null;
   setBaseLayer: (layer: BaseLayer) => void;
   toggleRacingLine: () => void;
@@ -43,6 +48,9 @@ interface UiStore {
   setStructureKind: (kind: TrackStructureKind) => void;
   setBarrierType: (type: BarrierType) => void;
   setTracksideKind: (kind: TracksideKind) => void;
+  setBarrierDraftStart: (point: LatLon | null) => void;
+  addBuildingDraftPoint: (point: LatLon) => void;
+  clearBuildingDraft: () => void;
   showNotice: (message: string) => void;
   clearNotice: () => void;
 }
@@ -142,6 +150,8 @@ export const useUiStore = create<UiStore>((set) => {
     structureKind: persisted.structureKind ?? "bridge",
     barrierType: storedBarrierType(persisted.barrierType),
     tracksideKind: storedTracksideKind(persisted.tracksideKind),
+    barrierDraftStart: null,
+    buildingDraft: [],
     notice: null,
     setBaseLayer: (baseLayer) => set({ baseLayer }),
     toggleRacingLine: () =>
@@ -172,6 +182,10 @@ export const useUiStore = create<UiStore>((set) => {
     setStructureKind: (structureKind) => update({ structureKind }),
     setBarrierType: (barrierType) => update({ barrierType }),
     setTracksideKind: (tracksideKind) => update({ tracksideKind }),
+    setBarrierDraftStart: (barrierDraftStart) => set({ barrierDraftStart }),
+    addBuildingDraftPoint: (point) =>
+      set((state) => ({ buildingDraft: [...state.buildingDraft, point] })),
+    clearBuildingDraft: () => set({ buildingDraft: [] }),
     showNotice: (notice) => {
       window.clearTimeout(noticeTimer);
       set({ notice });

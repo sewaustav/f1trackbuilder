@@ -11,20 +11,20 @@ export type Tool =
   | "pit"
   | "pitLimit"
   | "barrier"
-  | "trackside";
+  | "trackside"
+  | "building";
 
 export type PointType = "smooth" | "corner" | "kink";
 export type ElevationMode = "terrain" | "manual" | "relative";
 
-/** Barrier placement kinds. Barriers are independent map objects, not tied to the track. */
+/** Barrier kinds. A barrier is an independent map line, not tied to the track. */
 export type BarrierType = "tire" | "wall" | "tecpro";
 
+/** Free-standing barrier line. At least two points; never on the track itself. */
 export interface Barrier {
   id: string;
   type: BarrierType;
-  /** Absolute placement on the map. */
-  lat: number;
-  lon: number;
+  points: LatLon[];
 }
 
 export const BARRIER_TYPES: { value: BarrierType; label: string }[] = [
@@ -54,34 +54,91 @@ export const BARRIER_SPECS: Record<
   },
 };
 
-/** Trackside infrastructure kinds. */
-export type TracksideKind =
-  | "stand"
-  | "generalAdmission"
+/** A barrier line needs at least two placement points. */
+export const MIN_BARRIER_POINTS = 2;
+
+/** A building polygon needs at least three outline vertices. */
+export const MIN_BUILDING_POINTS = 3;
+
+/** Point infrastructure: stands and general-admission zones. */
+export type TracksidePointKind = "stand" | "generalAdmission";
+
+/** Polygon infrastructure: buildings drawn as a closed outline. */
+export type TracksideBuildingKind =
   | "pitBuilding"
   | "teamBuilding"
   | "mediaCenter"
   | "serviceBuilding";
 
-export const TRACKSIDE_KINDS: { value: TracksideKind; label: string; color: string }[] = [
-  { value: "stand", label: "Трибуна", color: "#38bdf8" },
-  { value: "generalAdmission", label: "Зона свободного размещения", color: "#facc15" },
-  { value: "pitBuilding", label: "Здание боксов", color: "#a78bfa" },
-  { value: "teamBuilding", label: "Здания команд", color: "#22c55e" },
-  { value: "mediaCenter", label: "Медиацентр", color: "#fb923c" },
-  { value: "serviceBuilding", label: "Служебные постройки", color: "#94a3b8" },
+/** Trackside infrastructure kinds. */
+export type TracksideKind = TracksidePointKind | TracksideBuildingKind;
+
+export interface TracksideKindDef {
+  value: TracksideKind;
+  label: string;
+  color: string;
+  form: "point" | "polygon";
+  /** Whether the inspector exposes a spectators capacity field. */
+  capacity?: boolean;
+}
+
+export const TRACKSIDE_KINDS: TracksideKindDef[] = [
+  { value: "stand", label: "Трибуна", color: "#38bdf8", form: "point", capacity: true },
+  {
+    value: "generalAdmission",
+    label: "Зона свободного размещения",
+    color: "#facc15",
+    form: "point",
+    capacity: true,
+  },
+  { value: "pitBuilding", label: "Здание боксов", color: "#a78bfa", form: "polygon" },
+  { value: "teamBuilding", label: "Здания команд", color: "#22c55e", form: "polygon" },
+  { value: "mediaCenter", label: "Медиацентр", color: "#fb923c", form: "polygon" },
+  { value: "serviceBuilding", label: "Служебные постройки", color: "#94a3b8", form: "polygon" },
 ];
 
-/** Trackside infrastructure placed anywhere on the map, independent of the track. */
-export interface TracksideObject {
+export function isTracksidePointKind(kind: TracksideKind): kind is TracksidePointKind {
+  return kind === "stand" || kind === "generalAdmission";
+}
+
+export function isTracksideBuildingKind(
+  kind: TracksideKind,
+): kind is TracksideBuildingKind {
+  return !isTracksidePointKind(kind);
+}
+
+export function tracksideKindSpec(kind: TracksideKind): TracksideKindDef {
+  return TRACKSIDE_KINDS.find((item) => item.value === kind) ?? TRACKSIDE_KINDS[0];
+}
+
+/** Point infrastructure placed anywhere on the map, independent of the track. */
+export interface TracksidePointObject {
   id: string;
-  kind: TracksideKind;
+  kind: TracksidePointKind;
   /** Absolute placement on the map. */
   lat: number;
   lon: number;
-  /** Stands capacity in spectators. */
+  /** Spectators capacity. */
   capacity?: number;
 }
+
+/** Building placed as a polygon anywhere on the map. */
+export interface TracksideBuildingObject {
+  id: string;
+  kind: TracksideBuildingKind;
+  /** Closed building outline, at least three vertices. */
+  points: LatLon[];
+}
+
+export type TracksideObject = TracksidePointObject | TracksideBuildingObject;
+
+export type TracksideObjectDraft =
+  | Omit<TracksidePointObject, "id">
+  | Omit<TracksideBuildingObject, "id">;
+
+export type TracksideObjectPatch =
+  | Partial<Omit<TracksidePointObject, "id">>
+  | Partial<Omit<TracksideBuildingObject, "id">>;
 
 /**
  * Kerb catalogue. FIA-style naming is intentionally broad: from flat painted

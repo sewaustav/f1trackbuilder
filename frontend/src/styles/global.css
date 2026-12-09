@@ -286,6 +286,30 @@ select {
   border-top: 0;
 }
 
+.profile-panel.placement-open {
+  flex-basis: 520px;
+}
+
+.profile-placement {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 12px;
+  padding: 0 12px;
+  max-height: 340px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--line);
+}
+
+.profile-placement .panel-section {
+  border-bottom: 0;
+}
+
+.profile-placement .panel-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
 .profile-toolbar {
   display: flex;
   align-items: center;
@@ -1554,6 +1578,15 @@ kbd {
 
   .profile-panel {
     flex-basis: 236px;
+  }
+
+  .profile-panel.placement-open {
+    flex-basis: 70vh;
+  }
+
+  .profile-placement {
+    grid-template-columns: 1fr;
+    max-height: 46vh;
   }
 
   .export-controls select {

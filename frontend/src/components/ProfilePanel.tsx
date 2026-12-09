@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
 import { terrainSignature } from "../analysis/terrain";
@@ -6,6 +6,7 @@ import { useUiStore } from "../app/uiStore";
 import { useProjectStore } from "../editor/store";
 import { RACING_LINE_MODES, type RacingLineMode } from "../model/types";
 import { formatLapTime, formatLength, formatPercent } from "../utils/format";
+import { BarrierPlacementSection, TracksidePlacementSection } from "./PlacementPanel";
 import { ProfileChart } from "./ProfileChart";
 import { TelemetryPanel } from "./TelemetryPanel";
 
@@ -55,6 +56,7 @@ export function ProfilePanel() {
   const toggleBottomPanel = useUiStore((s) => s.toggleBottomPanel);
   const telemetryOpen = useUiStore((s) => s.telemetryOpen);
   const openTelemetry = useUiStore((s) => s.openTelemetry);
+  const [placementOpen, setPlacementOpen] = useState(false);
 
   const signature = useMemo(() => terrainSignature(points, closed), [points, closed]);
   const stale = terrainStatus === "ready" && terrainSig !== signature;
@@ -101,7 +103,7 @@ export function ProfilePanel() {
   const hasTrack = points.length >= 2;
 
   return (
-    <section className="profile-panel">
+    <section className={`profile-panel${placementOpen ? " placement-open" : ""}`}>
       <div className="profile-toolbar">
         <span className="panel-title profile-panel-title">Профили</span>
         <div className="profile-stats">
@@ -201,6 +203,14 @@ export function ProfilePanel() {
           </button>
           <button
             type="button"
+            className={`chip-toggle${placementOpen ? " active" : ""}`}
+            onClick={() => setPlacementOpen((open) => !open)}
+            title="Барьеры и инфраструктура: типы и постановка на карту"
+          >
+            Размещение
+          </button>
+          <button
+            type="button"
             className="panel-collapse-btn"
             onClick={toggleBottomPanel}
             title="Свернуть панель профилей (P)"
@@ -209,6 +219,13 @@ export function ProfilePanel() {
           </button>
         </div>
       </div>
+
+      {placementOpen ? (
+        <div className="profile-placement">
+          <BarrierPlacementSection />
+          <TracksidePlacementSection />
+        </div>
+      ) : null}
 
       {hasTrack ? (
         <div className="profile-charts">

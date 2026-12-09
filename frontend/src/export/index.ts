@@ -7,8 +7,14 @@ import {
   buildTimingLine,
   buildTrackPolygon,
   buildTrackside,
+  buildTracksideBuildings,
 } from "../geometry/trackShape";
 import { buildPitLaneLine } from "../geometry/pitLane";
+import {
+  isTracksideBuildingKind,
+  type TracksideBuildingObject,
+  type TracksidePointObject,
+} from "../model/types";
 import type { TrackProject } from "../model/types";
 
 /**
@@ -196,7 +202,7 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
       properties: {
         layer: "barrier",
         ...feature.properties,
-        ...(source ? { lat: source.lat, lon: source.lon } : {}),
+        ...(source ? { type: source.type, points: source.points } : {}),
       },
     });
   }
@@ -204,14 +210,32 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
   const tracksideById = new Map(
     (project.trackside ?? []).map((object) => [object.id, object]),
   );
+  const buildingsById = new Map(
+    (project.trackside ?? [])
+      .filter((object): object is TracksideBuildingObject => isTracksideBuildingKind(object.kind))
+      .map((object) => [object.id, object]),
+  );
+  for (const feature of buildTracksideBuildings(project.trackside ?? []).features) {
+    const source = buildingsById.get(String(feature.properties?.id ?? ""));
+    features.push({
+      ...feature,
+      properties: {
+        layer: "trackside-building",
+        ...feature.properties,
+        ...(source ? { kind: source.kind, points: source.points } : {}),
+      },
+    });
+  }
   for (const feature of buildTrackside(project.trackside ?? []).features) {
-    const source = tracksideById.get(String(feature.properties?.id ?? ""));
+    const source = tracksideById.get(String(feature.properties?.id ?? "")) as
+      | TracksidePointObject
+      | undefined;
     features.push({
       ...feature,
       properties: {
         layer: "trackside",
         ...feature.properties,
-        ...(source ? { lat: source.lat, lon: source.lon } : {}),
+        ...(source ? { lat: source.lat, lon: source.lon, capacity: source.capacity ?? null } : {}),
       },
     });
   }

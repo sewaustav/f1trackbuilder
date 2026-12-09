@@ -129,24 +129,60 @@ describe("importTrackFromGeoJson", () => {
     expect(normalized.points[1].bankingDeg).toBe(60);
   });
 
-  it("keeps free-standing barriers and trackside objects on the normalized project", () => {
+  it("keeps free-standing barrier lines and trackside objects on the normalized project", () => {
     const normalized = normalizeTrackProject({
       name: "P2",
       closed: true,
       points,
       barriers: [
-        { id: "b1", type: "wall", lat: 47.578, lon: 19.04 },
-        { id: "b2", type: "tecpro", lat: 47.579, lon: 19.041 },
+        {
+          id: "b1",
+          type: "wall",
+          points: [
+            { lat: 47.578, lon: 19.04 },
+            { lat: 47.5781, lon: 19.0405 },
+          ],
+        },
+        {
+          id: "b2",
+          type: "tecpro",
+          points: [
+            { lat: 47.579, lon: 19.041 },
+            { lat: 47.5791, lon: 19.0415 },
+          ],
+        },
       ],
       trackside: [
         { id: "t1", kind: "stand", lat: 47.5785, lon: 19.042, capacity: 8000 },
-        { id: "t2", kind: "pitBuilding", lat: 47.5786, lon: 19.043 },
+        {
+          id: "t2",
+          kind: "pitBuilding",
+          points: [
+            { lat: 47.5786, lon: 19.043 },
+            { lat: 47.5787, lon: 19.0435 },
+            { lat: 47.5788, lon: 19.044 },
+          ],
+        },
       ],
     });
 
     expect(normalized.barriers).toEqual([
-      { id: "b1", type: "wall", lat: 47.578, lon: 19.04 },
-      { id: "b2", type: "tecpro", lat: 47.579, lon: 19.041 },
+      {
+        id: "b1",
+        type: "wall",
+        points: [
+          { lat: 47.578, lon: 19.04 },
+          { lat: 47.5781, lon: 19.0405 },
+        ],
+      },
+      {
+        id: "b2",
+        type: "tecpro",
+        points: [
+          { lat: 47.579, lon: 19.041 },
+          { lat: 47.5791, lon: 19.0415 },
+        ],
+      },
     ]);
     expect(normalized.trackside).toHaveLength(2);
     expect(normalized.trackside?.[0]).toEqual({
@@ -165,8 +201,15 @@ describe("importTrackFromGeoJson", () => {
       closed: false,
       points,
       barriers: [
-        { id: "b1", type: "mystery", lat: 47.578, lon: 19.04 },
-        { id: "b2", type: "wall" },
+        {
+          id: "b1",
+          type: "mystery",
+          points: [
+            { lat: 47.578, lon: 19.04 },
+            { lat: 47.5782, lon: 19.0406 },
+          ],
+        },
+        { id: "b2", type: "wall", points: [{ lat: 47.579, lon: 19.041 }] },
       ],
       trackside: [
         { id: "t1", kind: "unknown", lat: 47.578, lon: 19.04, capacity: -5 },
@@ -175,11 +218,23 @@ describe("importTrackFromGeoJson", () => {
     });
 
     expect(normalized.barriers).toEqual([
-      { id: "b1", type: "wall", lat: 47.578, lon: 19.04 },
+      {
+        id: "b1",
+        type: "wall",
+        points: [
+          { lat: 47.578, lon: 19.04 },
+          { lat: 47.5782, lon: 19.0406 },
+        ],
+      },
     ]);
     expect(normalized.trackside).toHaveLength(1);
-    expect(normalized.trackside?.[0]?.kind).toBe("stand");
-    expect(normalized.trackside?.[0]?.capacity).toBe(0);
+    expect(normalized.trackside?.[0]).toEqual({
+      id: "t1",
+      kind: "stand",
+      lat: 47.578,
+      lon: 19.04,
+      capacity: 0,
+    });
   });
 
   it("migrates legacy single-side run-offs to independent left/right sides", () => {

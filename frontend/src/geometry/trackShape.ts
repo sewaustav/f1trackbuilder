@@ -8,17 +8,25 @@ import type {
 
 import {
   KERB_SPECS,
+  MIN_BARRIER_POINTS,
+  MIN_BUILDING_POINTS,
   RUNOFF_SPECS,
+  isTracksideBuildingKind,
+  isTracksidePointKind,
+  tracksideKindSpec,
   type Barrier,
   type BarrierType,
   type KerbSection,
   type KerbSide,
   type KerbType,
+  type LatLon,
   type RunOffSection,
   type RunOffType,
   type TrackStructure,
   type TrackStructureKind,
+  type TracksideBuildingObject,
   type TracksideObject,
+  type TracksidePointObject,
 } from "../model/types";
 
 const DEG = Math.PI / 180;
@@ -403,46 +411,103 @@ export interface TracksideShapeProperties {
   capacity: number | null;
 }
 
+export interface TracksideBuildingShapeProperties {
+  id: string;
+  kind: TracksideObject["kind"];
+  label: string;
+}
+
 /**
- * Barrier placements anywhere on the map. Rendered as point markers whose
- * color follows the barrier type (tires / concrete wall / Tecpro).
+ * Barrier lines placed anywhere on the map. Barriers are independent of the
+ * track, so they are rendered as polylines with at least two placement points
+ * whose colour follows the barrier type (tires / concrete wall / Tecpro).
  */
 export function buildBarriers(
   barriers: Barrier[],
-): FeatureCollection<Point, BarrierShapeProperties> {
-  const features: Feature<Point, BarrierShapeProperties>[] = [];
+): FeatureCollection<LineString, BarrierShapeProperties> {
+  const features: Feature<LineString, BarrierShapeProperties>[] = [];
   for (const barrier of barriers) {
-    if (!Number.isFinite(barrier.lat) || !Number.isFinite(barrier.lon)) continue;
+    const coordinates = barrierPoints(barrier.points);
+    if (coordinates.length < MIN_BARRIER_POINTS) continue;
     features.push({
       type: "Feature",
       properties: { id: barrier.id, type: barrier.type },
-      geometry: { type: "Point", coordinates: [barrier.lon, barrier.lat] },
+      geometry: { type: "LineString", coordinates },
     });
   }
   return { type: "FeatureCollection", features };
 }
 
+function barrierPoints(points: LatLon[] | undefined): [number, number][] {
+  const coordinates: [number, number][] = [];
+  for (const point of points ?? []) {
+    if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) continue;
+    coordinates.push([point.lon, point.lat]);
+  }
+  return coordinates;
+}
+
 /**
- * Trackside infrastructure placed anywhere on the map. Objects are independent
- * of the centerline, so they keep their absolute coordinates.
+ * Point infrastructure (stands and general-admission zones) placed anywhere on
+ * the map. Objects are independent of the centerline, so they keep absolute
+ * coordinates. Buildings drawn as polygons live in `buildTracksideBuildings`.
  */
 export function buildTrackside(
   objects: TracksideObject[],
 ): FeatureCollection<Point, TracksideShapeProperties> {
   const features: Feature<Point, TracksideShapeProperties>[] = [];
   for (const object of objects) {
-    if (!Number.isFinite(object.lat) || !Number.isFinite(object.lon)) continue;
+    if (!isTracksidePointKind(object.kind)) continue;
+    const point = object as TracksidePointObject;
+    const lat = point.lat;
+    const lon = point.lon;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
     features.push({
       type: "Feature",
       properties: {
-        id: object.id,
-        kind: object.kind,
-        capacity: object.capacity ?? null,
+        id: point.id,
+        kind: point.kind,
+        capacity: point.capacity ?? null,
       },
-      geometry: { type: "Point", coordinates: [object.lon, object.lat] },
+      geometry: { type: "Point", coordinates: [lon, lat] },
     });
   }
   return { type: "FeatureCollection", features };
+}/**
+ * Buildings placed as closed polygons (pit building, team buildings, media
+ * centre, service buildings) drawn from three or more outline vertices.
+ */
+export function buildTracksideBuildings(
+  objects: TracksideObject[],
+): FeatureCollection<Polygon, TracksideBuildingShapeProperties> {
+  const features: Feature<Polygon, TracksideBuildingShapeProperties>[] = [];
+  for (const object of objects) {
+    if (!isTracksideBuildingKind(object.kind)) continue;
+    const building = object as TracksideBuildingObject;
+    const coordinates = buildingRing(building.points);
+    if (coordinates.length < MIN_BUILDING_POINTS) continue;
+    features.push({
+      type: "Feature",
+      properties: {
+        id: building.id,
+        kind: building.kind,
+        label: tracksideKindSpec(building.kind).label,
+      },
+      geometry: { type: "Polygon", coordinates: [coordinates] },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+function buildingRing(points: LatLon[] | undefined): [number, number][] {
+  const ring: [number, number][] = [];
+  for (const point of points ?? []) {
+    if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) continue;
+    ring.push([point.lon, point.lat]);
+  }
+  if (ring.length < MIN_BUILDING_POINTS) return [];
+  ring.push(ring[0]);
+  return ring;
 }
 
 /**

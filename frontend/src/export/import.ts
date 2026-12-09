@@ -9,6 +9,9 @@ import {
   STRUCTURE_KINDS,
   BARRIER_TYPES,
   TRACKSIDE_KINDS,
+  MIN_BARRIER_POINTS,
+  MIN_BUILDING_POINTS,
+  isTracksidePointKind,
   type Barrier,
   type BarrierType,
   type CarParams,
@@ -16,6 +19,7 @@ import {
   type KerbSection,
   type KerbSide,
   type KerbType,
+  type LatLon,
   type PitLane,
   type PointType,
   type RacingLineMode,
@@ -27,8 +31,10 @@ import {
   type TrackProject,
   type TrackStructure,
   type TrackStructureKind,
+  type TracksideBuildingObject,
   type TracksideKind,
   type TracksideObject,
+  type TracksidePointObject,
 } from "../model/types";
 
 type JsonRecord = Record<string, unknown>;
@@ -285,22 +291,30 @@ function normalizeBarriers(raw: unknown): Barrier[] {
   return array(raw)
     .filter(isRecord)
     .map((item): Barrier | null => {
-      const lat = finite(item.lat, Number.NaN);
-      const lon = finite(item.lon, Number.NaN);
-      if (
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lon) ||
-        lat < -90 ||
-        lat > 90 ||
-        lon < -180 ||
-        lon > 180
-      ) {
-        return null;
-      }
       const type: BarrierType = barrierTypes.has(item.type as string)
         ? (item.type as BarrierType)
         : "wall";
-      return { id: text(item.id, newId()), type, lat, lon };
+      const points = array(item.points)
+        .filter(isRecord)
+        .map((point) => ({
+          lat: finite(point.lat, Number.NaN),
+          lon: finite(point.lon, Number.NaN),
+        }))
+        .filter(
+          (point) =>
+            Number.isFinite(point.lat) &&
+            Number.isFinite(point.lon) &&
+            point.lat >= -90 &&
+            point.lat <= 90 &&
+            point.lon >= -180 &&
+            point.lon <= 180,
+        );
+      if (points.length < MIN_BARRIER_POINTS) return null;
+      const coordinates: LatLon[] = [];
+      for (const point of points) {
+        coordinates.push({ lat: point.lat, lon: point.lon });
+      }
+      return { id: text(item.id, newId()), type, points: coordinates };
     })
     .filter((item): item is Barrier => item !== null);
 }
@@ -311,30 +325,58 @@ function normalizeTrackside(raw: unknown): TracksideObject[] {
   return array(raw)
     .filter(isRecord)
     .map((item): TracksideObject | null => {
-      const lat = finite(item.lat, Number.NaN);
-      const lon = finite(item.lon, Number.NaN);
-      if (
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lon) ||
-        lat < -90 ||
-        lat > 90 ||
-        lon < -180 ||
-        lon > 180
-      ) {
-        return null;
-      }
       const kind: TracksideKind = TRACKSIDE_KIND_VALUES.has(item.kind as string)
         ? (item.kind as TracksideKind)
         : "stand";
       const capacity = optionalNumber(item.capacity);
-      const object: TracksideObject = {
+      if (isTracksidePointKind(kind)) {
+        const lat = finite(item.lat, Number.NaN);
+        const lon = finite(item.lon, Number.NaN);
+        if (
+          !Number.isFinite(lat) ||
+          !Number.isFinite(lon) ||
+          lat < -90 ||
+          lat > 90 ||
+          lon < -180 ||
+          lon > 180
+        ) {
+          return null;
+        }
+        const object: TracksidePointObject = {
+          id: text(item.id, newId()),
+          kind,
+          lat,
+          lon,
+        };
+        if (capacity !== null) object.capacity = Math.max(0, Math.round(capacity));
+        return object;
+      }
+      const coordinates = array(item.points)
+        .filter(isRecord)
+        .map((point) => ({
+          lat: finite(point.lat, Number.NaN),
+          lon: finite(point.lon, Number.NaN),
+        }))
+        .filter(
+          (point) =>
+            Number.isFinite(point.lat) &&
+            Number.isFinite(point.lon) &&
+            point.lat >= -90 &&
+            point.lat <= 90 &&
+            point.lon >= -180 &&
+            point.lon <= 180,
+        );
+      if (coordinates.length < MIN_BUILDING_POINTS) return null;
+      const points: LatLon[] = [];
+      for (const point of coordinates) {
+        points.push({ lat: point.lat, lon: point.lon });
+      }
+      const building: TracksideBuildingObject = {
         id: text(item.id, newId()),
         kind,
-        lat,
-        lon,
+        points,
       };
-      if (capacity !== null) object.capacity = Math.max(0, Math.round(capacity));
-      return object;
+      return building;
     })
     .filter((item): item is TracksideObject => item !== null);
 }
