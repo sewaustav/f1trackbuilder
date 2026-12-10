@@ -1346,9 +1346,10 @@ select {
 .status-bar {
   display: flex;
   align-items: center;
-  gap: 20px;
-  height: 38px;
-  padding: 0 16px;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  min-height: 38px;
+  padding: 5px 16px;
   background: #0e1114;
   border-top: 1px solid var(--line);
   color: var(--muted);
@@ -1361,8 +1362,10 @@ select {
   align-items: center;
   gap: 14px;
   white-space: nowrap;
-  overflow: hidden;
+  flex: 0 1 auto;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .status-metrics b {
@@ -1379,7 +1382,8 @@ select {
 }
 
 .status-hint {
-  flex: 1;
+  flex: 1 1 220px;
+  min-width: 0;
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1387,6 +1391,15 @@ select {
 }
 
 .status-keys {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  white-space: nowrap;
+}
+
+.status-key {
   white-space: nowrap;
 }
 
@@ -1522,17 +1535,32 @@ kbd {
   color: #cdd5df !important;
 }
 
+@media (max-width: 1300px) {
+  .app-header {
+    gap: 10px;
+    padding: 0 12px;
+  }
+
+  .brand-name {
+    display: none;
+  }
+
+  .project-name {
+    width: 220px;
+  }
+}
+
 @media (max-width: 1100px) {
+  .app-header {
+    gap: 8px;
+  }
+
   .side-panel {
     width: 280px;
   }
 
   .project-name {
-    width: 180px;
-  }
-
-  .brand-name {
-    display: none;
+    width: 160px;
   }
 
   .export-controls select {
@@ -1549,6 +1577,27 @@ kbd {
 
   .profile-chart svg {
     min-height: 76px;
+  }
+}
+
+@media (max-width: 1080px) {
+  .app-header {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 56px;
+    align-content: center;
+    padding: 6px 12px;
+    row-gap: 6px;
+  }
+
+  .header-spacer {
+    display: none;
+  }
+
+  .project-name {
+    flex: 1 1 180px;
+    width: auto;
+    min-width: 140px;
   }
 }
 

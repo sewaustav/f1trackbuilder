@@ -121,11 +121,11 @@ export function Header() {
       <div className="segmented panel-toggles" title="Панели интерфейса">
         <button
           type="button"
-          className={rightPanelOpen ? "active" : ""}
-          onClick={toggleRightPanel}
-          title="Панель свойств (B)"
+          className={showPoints ? "active" : ""}
+          onClick={togglePoints}
+          title="Показать или скрыть контрольные точки (H)"
         >
-          Свойства
+          Точки
         </button>
         <button
           type="button"
@@ -137,11 +137,11 @@ export function Header() {
         </button>
         <button
           type="button"
-          className={showPoints ? "active" : ""}
-          onClick={togglePoints}
-          title="Показать или скрыть контрольные точки (H)"
+          className={rightPanelOpen ? "active" : ""}
+          onClick={toggleRightPanel}
+          title="Панель свойств (B)"
         >
-          Точки
+          Свойства
         </button>
       </div>
 
