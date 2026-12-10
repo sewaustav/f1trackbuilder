@@ -173,14 +173,55 @@ func TestServiceSaveAcceptsTracksideBarriersAndRejectsInvalid(t *testing.T) {
 		"barriers":[{"id":"barrier-1","type":"tecpro","points":[{"lat":47.578,"lon":19.04},{"lat":47.5781,"lon":19.0405},{"lat":47.5782,"lon":19.041},{"lat":47.5783,"lon":19.0415}]}],
 		"trackside":[{"id":"stand-1","kind":"stand","capacity":3000,"points":[{"lat":47.579,"lon":19.041},{"lat":47.5791,"lon":19.0415},{"lat":47.5792,"lon":19.042},{"lat":47.5793,"lon":19.0425}]}]
 	}`)
-	if _, err := service.Save(ctx, SaveCommand{
+	longSaved, err := service.Save(ctx, SaveCommand{
 		ActorID:          actorID,
 		ProjectID:        projectID,
 		Name:             "Infrastructure long",
 		Data:             longBarrier,
 		ExpectedRevision: &updated.Project.Revision,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("save with long barrier chain and multi-vertex trackside: %v", err)
+	}
+
+	savedLong, err := service.Save(ctx, SaveCommand{
+		ActorID:   actorID,
+		ProjectID: projectID,
+		Name:      "Manual corners",
+		Data: json.RawMessage(`{
+			"schemaVersion":1,
+			"points":[],
+			"corners":[
+				{"id":"corner-1","lat":47.578,"lon":19.04,"number":"1","name":"First"},
+				{"id":"corner-3a","lat":47.579,"lon":19.041,"number":"3a"}
+			]
+		}`),
+		ExpectedRevision: &longSaved.Project.Revision,
+	})
+	if err != nil {
+		t.Fatalf("save with manual corners: %v", err)
+	}
+
+	badCorner := json.RawMessage(`{"schemaVersion":1,"corners":[{"id":"corner-1","lat":47.578,"lon":19.04,"number":"  "}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Bad corner",
+		Data:             badCorner,
+		ExpectedRevision: &savedLong.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("empty corner number error = %v, want ErrValidation", err)
+	}
+
+	missingCornerCoords := json.RawMessage(`{"schemaVersion":1,"corners":[{"id":"corner-1","number":"2"}]}`)
+	if _, err := service.Save(ctx, SaveCommand{
+		ActorID:          actorID,
+		ProjectID:        projectID,
+		Name:             "Corner without coordinates",
+		Data:             missingCornerCoords,
+		ExpectedRevision: &savedLong.Project.Revision,
+	}); !errors.Is(err, apperrors.ErrValidation) {
+		t.Fatalf("corner without coordinates error = %v, want ErrValidation", err)
 	}
 
 	badBarrier := json.RawMessage(`{"schemaVersion":1,"barriers":[{"id":"barrier-1","type":"mystery","points":[{"lat":47.578,"lon":19.04},{"lat":47.5781,"lon":19.0405}]}]}`)

@@ -4,6 +4,7 @@ import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
 import { runHomologation } from "../analysis/homologation";
 import { useUiStore } from "../app/uiStore";
 import { ProjectControls } from "./ProjectControls";
+import { CornerPanel } from "./CornerPanel";
 import {
   CAR_DEFAULTS,
   POINT_TYPES,
@@ -47,7 +48,6 @@ export function PropertiesPanel() {
   const updatePoint = useProjectStore((s) => s.updatePoint);
   const updateCar = useProjectStore((s) => s.updateCar);
   const deletePoint = useProjectStore((s) => s.deletePoint);
-  const selectPoint = useProjectStore((s) => s.selectPoint);
   const setStartS = useProjectStore((s) => s.setStartS);
   const setFinishS = useProjectStore((s) => s.setFinishS);
   const updateKerb = useProjectStore((s) => s.updateKerb);
@@ -82,22 +82,6 @@ export function PropertiesPanel() {
     { closed, points, structures, pitLane },
     analysis,
   );
-
-  const focusCorner = (apexS: number) => {
-    let bestIndex = 0;
-    let bestDistance = Infinity;
-    analysis.profile.controlS.forEach((s, i) => {
-      const d = Math.abs(s - apexS);
-      if (d < bestDistance) {
-        bestDistance = d;
-        bestIndex = i;
-      }
-    });
-    const target = points[bestIndex];
-    if (!target) return;
-    selectPoint(target.id);
-    getMap()?.easeTo({ center: [target.lon, target.lat], duration: 450 });
-  };
 
   const focusDistance = (distance: number | null) => {
     if (distance === null) return;
@@ -888,41 +872,7 @@ export function PropertiesPanel() {
         </section>
       ) : null}
 
-      {points.length >= 2 ? (
-        <section className="panel-section">
-          <h2 className="panel-title">Повороты · {analysis.corners.length}</h2>
-          <div className="panel-body corner-panel">
-            {analysis.corners.length === 0 ? (
-              <p className="corner-empty">
-                Нет зон с радиусом меньше 250 м — трасса читается как плавная.
-              </p>
-            ) : listsCollapsed ? (
-              <p className="panel-hint">Поворотов: {analysis.corners.length}</p>
-            ) : (
-              <div className="corner-list">
-                {analysis.corners.map((corner, i) => (
-                  <button
-                    key={`${corner.apexS}-${i}`}
-                    type="button"
-                    className="corner-row"
-                    onClick={() => focusCorner(corner.apexS)}
-                    title="Перейти к повороту"
-                  >
-                    <span className={`corner-dir ${corner.direction}`}>
-                      {corner.direction === "right" ? "↻" : "↺"}
-                    </span>
-                    <span className="corner-name">T{i + 1}</span>
-                    <span className="corner-meta">
-                      R {Math.round(corner.minRadiusM)} м
-                    </span>
-                    <b className="corner-speed">{Math.round(corner.minSpeedKph)} км/ч</b>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      ) : null}
+      <CornerPanel listsCollapsed={listsCollapsed} />
 
       <section className="panel-section">
         <h2 className="panel-title">Параметры авто</h2>

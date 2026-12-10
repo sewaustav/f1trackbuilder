@@ -4,6 +4,7 @@ import { API_BASE, getHealth } from "../api/client";
 import { selectTrackProject, useProjectStore } from "../editor/store";
 import { useUiStore, type BaseLayer } from "../app/uiStore";
 import { analyzeTrack } from "../analysis/analyze";
+import { useAuthStore } from "../auth/store";
 import { EXPORT_FORMATS, exportTrack, type ExportFormat } from "../export";
 import { requestNewProject } from "../editor/useUnsavedGuard";
 import { AccountMenu } from "./AccountMenu";
@@ -24,6 +25,8 @@ export function Header() {
   const setName = useProjectStore((s) => s.setName);
   const syncStatus = useProjectStore((s) => s.syncStatus);
   const dirty = useProjectStore((s) => s.dirty);
+  const autoSync = useUiStore((s) => s.autoSync);
+  const authenticated = useAuthStore((s) => s.status === "authenticated");
   const baseLayer = useUiStore((s) => s.baseLayer);
   const setBaseLayer = useUiStore((s) => s.setBaseLayer);
   const rightPanelOpen = useUiStore((s) => s.rightPanelOpen);
@@ -152,9 +155,15 @@ export function Header() {
 
       <span
         className={`sync-badge sync-${syncStatus}${dirty ? " sync-dirty" : ""}`}
-        title="Состояние сохранения проекта"
+        title={
+          authenticated && !autoSync
+            ? "Автосинхронизация выключена: изменения уйдут на сервер только по кнопке «Сохранить в облако»."
+            : "Состояние сохранения проекта"
+        }
       >
-        {SYNC_LABELS[syncStatus] ?? syncStatus}
+        {authenticated && !autoSync && syncStatus === "local"
+          ? "Только локально"
+          : (SYNC_LABELS[syncStatus] ?? syncStatus)}
       </span>
 
       <AccountMenu />

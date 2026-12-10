@@ -1,6 +1,7 @@
 import type { TrackAnalysis } from "../analysis/analyze";
 import {
   buildBarriers,
+  buildCornerMarkers,
   buildKerbs,
   buildRunoffs,
   buildStructures,
@@ -32,7 +33,8 @@ export const EXPORT_FORMATS: ExportFormatInfo[] = [
     label: "GeoJSON",
     extension: ".geojson",
     mime: "application/geo+json",
-    description: "Трасса, поребрики, зоны вылета, сооружения, барьеры, инфраструктура и пит-лейн слоями.",
+    description:
+      "Трасса, поребрики, зоны вылета, сооружения, барьеры, инфраструктура, повороты и пит-лейн слоями.",
     ready: true,
   },
   {
@@ -218,6 +220,16 @@ export function exportTrack(format: ExportFormat, input: ExportInput): string {
               capacity: source.capacity ?? null,
             }
           : {}),
+      },
+    });
+  }
+
+  for (const feature of buildCornerMarkers(project.corners ?? []).features) {
+    features.push({
+      ...feature,
+      properties: {
+        layer: "corner",
+        ...feature.properties,
       },
     });
   }

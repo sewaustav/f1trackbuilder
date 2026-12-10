@@ -15,6 +15,7 @@ import {
   type Barrier,
   type BarrierType,
   type CarParams,
+  type CornerMarker,
   type ElevationMode,
   type KerbSection,
   type KerbSide,
@@ -34,6 +35,7 @@ import {
   type TracksideKind,
   type TracksideObject,
 } from "../model/types";
+import { isUUID, newUUID } from "../utils/ids";
 
 type JsonRecord = Record<string, unknown>;
 type Coordinate = [number, number];
@@ -88,10 +90,7 @@ function array(value: unknown): unknown[] {
 }
 
 function newId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return newUUID();
 }
 
 function sanitizeCoordinate(value: unknown): Coordinate | null {
@@ -360,6 +359,35 @@ function normalizeTrackside(raw: unknown): TracksideObject[] {
     .filter((item): item is TracksideObject => item !== null);
 }
 
+function normalizeCorners(raw: unknown): CornerMarker[] {
+  return array(raw)
+    .filter(isRecord)
+    .map((item, index): CornerMarker | null => {
+      const lat = finite(item.lat, Number.NaN);
+      const lon = finite(item.lon, Number.NaN);
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        lat < -90 ||
+        lat > 90 ||
+        lon < -180 ||
+        lon > 180
+      ) {
+        return null;
+      }
+      const number = text(item.number, "").trim() || String(index + 1);
+      const name = text(item.name, "").trim();
+      return {
+        id: text(item.id, newId()),
+        lat,
+        lon,
+        number,
+        ...(name ? { name } : {}),
+      };
+    })
+    .filter((item): item is CornerMarker => item !== null);
+}
+
 function normalizePitLane(raw: unknown): PitLane {
   if (!isRecord(raw)) return { ...DEFAULT_PIT_LANE, points: [] };
   const points = array(raw.points)
@@ -430,9 +458,13 @@ export function normalizeTrackProject(
   const closed = flag(raw.closed, false) && points.length >= 3;
   const startS = closed ? optionalNumber(raw.startS) : null;
   const finishS = closed ? optionalNumber(raw.finishS) : null;
+  // Legacy local snapshots stored ids like `local`, which the API rejects.
+  // Migrate them to a UUID so an old copy can still be saved to the cloud.
+  const rawId = text(raw.id, "");
+  const projectId = isUUID(rawId) ? rawId : newId();
 
   return {
-    id: text(raw.id, newId()),
+    id: projectId,
     schemaVersion: normalizeSchemaVersion(raw.schemaVersion),
     name: text(raw.name, fallbackName),
     closed,
@@ -445,6 +477,7 @@ export function normalizeTrackProject(
     structures: normalizeStructures(raw.structures),
     barriers: normalizeBarriers(raw.barriers),
     trackside: normalizeTrackside(raw.trackside),
+    corners: normalizeCorners(raw.corners),
     pitLane: normalizePitLane(raw.pitLane),
     lineSettings: normalizeLineSettings(raw.lineSettings),
     units: "metric",

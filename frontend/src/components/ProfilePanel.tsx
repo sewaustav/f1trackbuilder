@@ -33,6 +33,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 export function ProfilePanel() {
   const analysis = useTrackAnalysis();
   const points = useProjectStore((s) => s.points);
+  const manualCorners = useProjectStore((s) => s.corners);
   const closed = useProjectStore((s) => s.closed);
   const startS = useProjectStore((s) => s.startS);
   const selectedPointId = useProjectStore((s) => s.selectedPointId);
@@ -118,7 +119,12 @@ export function ProfilePanel() {
           <Stat label="Сброс" value={`${Math.round(profile.descentM)} м`} />
           <Stat label="Уклон" value={formatPercent(profile.maxGradePct)} />
           <Stat label="Бэнкинг" value={`${profile.maxBankingDeg.toFixed(0)}°`} />
-          <Stat label="Повороты" value={String(analysis.corners.length)} />
+          <Stat
+            label="Повороты"
+            value={String(
+              manualCorners.length > 0 ? manualCorners.length : analysis.corners.length,
+            )}
+          />
           <Stat label="Мин. R" value={`${Math.round(analysis.minRadiusM)} м`} />
         </div>
         <div className="profile-actions">

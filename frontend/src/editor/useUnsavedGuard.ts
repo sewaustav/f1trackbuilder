@@ -24,7 +24,11 @@ export function useUnsavedGuard() {
     const persistOnHide = () => {
       const state = useProjectStore.getState();
       if (state.points.length >= 2) {
-        saveCurrentProject(selectTrackProject(state), state.revision);
+        saveCurrentProject(
+          selectTrackProject(state),
+          state.revision,
+          state.dirty,
+        );
       }
     };
 
@@ -48,7 +52,7 @@ export function requestNewProject(): void {
     );
     if (!save) return;
     try {
-      saveLocalProject(selectTrackProject(state), state.revision);
+      saveLocalProject(selectTrackProject(state), state.revision, state.dirty);
       showNotice("Текущая трасса сохранена локально");
     } catch (error) {
       showNotice(

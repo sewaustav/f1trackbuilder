@@ -28,6 +28,10 @@ function projectPayload() {
       },
     ],
     structures: [{ id: "s1", kind: "bridge", startS: 80, endS: 90, clearanceM: 12 }],
+    corners: [
+      { id: "c1", lat: 47.578, lon: 19.04, number: "1", name: "First" },
+      { id: "c2", lat: 47.579, lon: 19.041, number: "3a" },
+    ],
     pitLane: {
       points: [
         { id: "pp1", lat: 47.57, lon: 19.04 },
@@ -62,6 +66,10 @@ describe("importTrackFromGeoJson", () => {
     expect(result.project.runoffs?.[0].left?.widthM).toBe(8);
     expect(result.project.runoffs?.[0].right?.type).toBe("grass");
     expect(result.project.structures?.[0].kind).toBe("bridge");
+    expect(result.project.corners).toEqual([
+      { id: "c1", lat: 47.578, lon: 19.04, number: "1", name: "First" },
+      { id: "c2", lat: 47.579, lon: 19.041, number: "3a" },
+    ]);
     expect(result.project.pitLane?.points).toHaveLength(2);
     expect(result.project.pitLane?.speedLimitKph).toBe(80);
     expect(result.project.lineSettings?.mode).toBe("shortest");
@@ -303,6 +311,27 @@ describe("importTrackFromGeoJson", () => {
     expect(normalized.trackside?.[0]?.points).toHaveLength(5);
   });
 
+  it("keeps manual corner markers and drops invalid ones", () => {
+    const normalized = normalizeTrackProject({
+      name: "Corners",
+      closed: false,
+      points,
+      corners: [
+        { id: "c1", lat: 47.578, lon: 19.04, number: "1", name: "Turn one" },
+        { id: "c2", lat: 47.579, lon: 19.041, number: "3a" },
+        { id: "c3", lat: 47.58, lon: 19.042, number: "  " },
+        { id: "c4", number: "4" },
+        { id: "c5", lat: 200, lon: 19.04, number: "5" },
+      ],
+    });
+
+    expect(normalized.corners).toEqual([
+      { id: "c1", lat: 47.578, lon: 19.04, number: "1", name: "Turn one" },
+      { id: "c2", lat: 47.579, lon: 19.041, number: "3a" },
+      { id: "c3", lat: 47.58, lon: 19.042, number: "3" },
+    ]);
+  });
+
   it("migrates legacy single-side run-offs to independent left/right sides", () => {
     const normalized = normalizeTrackProject({
       name: "Runoffs",
@@ -323,5 +352,21 @@ describe("importTrackFromGeoJson", () => {
     });
     expect(normalized.runoffs?.[1]?.left).toBeUndefined();
     expect(normalized.runoffs?.[1]?.right).toEqual({ type: "asphalt", widthM: 2 });
+  });
+
+  it("migrates a legacy non-UUID project id to a UUID", () => {
+    const normalized = normalizeTrackProject({ ...projectPayload(), id: "local" });
+
+    expect(normalized.id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+    expect(normalized.id).not.toBe("local");
+  });
+
+  it("keeps an existing UUID project id", () => {
+    const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const normalized = normalizeTrackProject({ ...projectPayload(), id });
+
+    expect(normalized.id).toBe(id);
   });
 });

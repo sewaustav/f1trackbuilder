@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+
+import { buildDisplayCorners } from "./corners";
+import type { TrackAnalysis } from "./analyze";
+import type { CornerMarker } from "../model/types";
+
+function analysis(): TrackAnalysis {
+  return {
+    profile: {
+      stations: [
+        { lat: 0, lon: 0, s: 0 },
+        { lat: 0, lon: 0.001, s: 100 },
+        { lat: 0, lon: 0.002, s: 200 },
+        { lat: 0, lon: 0.003, s: 300 },
+      ],
+    },
+    corners: [
+      {
+        startS: 80,
+        endS: 120,
+        apexS: 100,
+        minRadiusM: 40,
+        minSpeedKph: 90,
+        direction: "right",
+      },
+      {
+        startS: 280,
+        endS: 320,
+        apexS: 300,
+        minRadiusM: 60,
+        minSpeedKph: 120,
+        direction: "left",
+      },
+    ],
+  } as unknown as TrackAnalysis;
+}
+
+function marker(overrides: Partial<CornerMarker>): CornerMarker {
+  return {
+    id: "marker-1",
+    lat: 0,
+    lon: 0.002,
+    number: "1",
+    ...overrides,
+  };
+}
+
+describe("buildDisplayCorners", () => {
+  it("falls back to automatic corners when there are no manual markers", () => {
+    const corners = buildDisplayCorners(analysis(), []);
+
+    expect(corners.map((corner) => corner.number)).toEqual(["1", "2"]);
+    expect(corners.every((corner) => !corner.manual)).toBe(true);
+    expect(corners[0].minRadiusM).toBe(40);
+  });
+
+  it("replaces automatic corners with manual markers", () => {
+    const corners = buildDisplayCorners(analysis(), [
+      marker({ id: "c1", number: "7", name: "Hairpin" }),
+    ]);
+
+    expect(corners).toHaveLength(1);
+    expect(corners[0]).toMatchObject({
+      manual: true,
+      id: "c1",
+      number: "7",
+      name: "Hairpin",
+      apexS: 200,
+      minRadiusM: 40,
+      minSpeedKph: 90,
+      direction: "right",
+    });
+  });
+
+  it("sorts manual markers by distance and fills empty numbers", () => {
+    const corners = buildDisplayCorners(analysis(), [
+      marker({ id: "late", lon: 0.003, number: "10" }),
+      marker({ id: "early", lon: 0.001, number: "  " }),
+    ]);
+
+    expect(corners.map((corner) => corner.id)).toEqual(["early", "late"]);
+    expect(corners[0].number).toBe("1");
+    expect(corners[1].number).toBe("10");
+  });
+});

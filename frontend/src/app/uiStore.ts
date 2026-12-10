@@ -27,6 +27,10 @@ interface UiStore {
   structureKind: TrackStructureKind;
   barrierType: BarrierType;
   tracksideKind: TracksideKind;
+  /** Number typed for the next manual corner marker (empty = auto). */
+  cornerNumber: string;
+  /** Optional name typed for the next manual corner marker. */
+  cornerName: string;
   /** Points of the barrier chain being drawn. */
   barrierDraft: LatLon[];
   /** Vertices of the trackside polygon being drawn. */
@@ -48,6 +52,8 @@ interface UiStore {
   setStructureKind: (kind: TrackStructureKind) => void;
   setBarrierType: (type: BarrierType) => void;
   setTracksideKind: (kind: TracksideKind) => void;
+  setCornerNumber: (number: string) => void;
+  setCornerName: (name: string) => void;
   addBarrierDraftPoint: (point: LatLon) => void;
   clearBarrierDraft: () => void;
   addTracksideDraftPoint: (point: LatLon) => void;
@@ -184,6 +190,10 @@ export const useUiStore = create<UiStore>((set) => {
     setStructureKind: (structureKind) => update({ structureKind }),
     setBarrierType: (barrierType) => update({ barrierType }),
     setTracksideKind: (tracksideKind) => update({ tracksideKind }),
+    cornerNumber: "",
+    cornerName: "",
+    setCornerNumber: (cornerNumber) => set({ cornerNumber }),
+    setCornerName: (cornerName) => set({ cornerName }),
     addBarrierDraftPoint: (point) =>
       set((state) => ({ barrierDraft: [...state.barrierDraft, point] })),
     clearBarrierDraft: () => set({ barrierDraft: [] }),

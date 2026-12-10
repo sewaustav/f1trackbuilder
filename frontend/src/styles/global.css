@@ -1744,6 +1744,24 @@ kbd {
   font-size: 11px;
 }
 
+.corner-fields {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 6px;
+}
+
+.corner-auto-toggle {
+  width: 100%;
+}
+
+.corner-auto-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+
 .place-button {
   width: 100%;
 }
@@ -2141,6 +2159,28 @@ kbd {
 
 .cloud-controls select {
   flex: 1 1 140px;
+}
+
+.cloud-save {
+  color: var(--text);
+  border-color: rgba(225, 6, 0, 0.55);
+}
+
+.cloud-save:hover {
+  border-color: var(--red);
+}
+
+.cloud-autosync {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.cloud-autosync input {
+  accent-color: var(--red);
 }
 
 .cloud-hint {

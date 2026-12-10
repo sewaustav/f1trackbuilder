@@ -4,6 +4,7 @@ import { ApiError } from "../api/client";
 import { saveCloudProject } from "../api/projects";
 import { useUiStore } from "../app/uiStore";
 import { useAuthStore } from "../auth/store";
+import { projectContentChanged } from "./projectContent";
 import { selectTrackProject, useProjectStore } from "./store";
 
 const AUTO_SYNC_DEBOUNCE_MS = 1500;
@@ -23,26 +24,43 @@ export function useAutoSync() {
     let timer: number | undefined;
     let inFlight = false;
     let queued = false;
+    let offlineNoticeShown = false;
+    // Counts edits so a response for an older payload never clears `dirty`
+    // while newer changes are still waiting to be pushed.
+    let changeCount = 0;
 
     const push = async () => {
       const state = useProjectStore.getState();
-      if (!state.dirty || state.points.length < 2) return;
+      if (state.points.length < 2) return;
       // A conflict must be resolved by the user, never silently overwritten.
       if (state.syncStatus === "conflict") return;
+      // Push pending edits, and also a never-synced project when auto-sync is
+      // switched on (so enabling it immediately uploads the current track).
+      const needsPush =
+        state.dirty || (state.syncStatus === "local" && state.revision === null);
+      if (!needsPush) return;
       if (inFlight) {
         queued = true;
         return;
       }
 
       inFlight = true;
+      const versionAtStart = changeCount;
       state.setProjectMeta({ syncStatus: "syncing" });
       try {
         const saved = await saveCloudProject(
           selectTrackProject(state),
           state.revision,
         );
-        useProjectStore.getState().setProjectMeta({ revision: saved.revision });
-        useProjectStore.getState().markSaved("synced");
+        const store = useProjectStore.getState();
+        store.setProjectMeta({ revision: saved.revision });
+        if (changeCount === versionAtStart) {
+          store.markSaved("synced");
+          offlineNoticeShown = false;
+        } else {
+          // Edits arrived during the request: keep `dirty` and push again.
+          schedule();
+        }
       } catch (error) {
         const store = useProjectStore.getState();
         if (error instanceof ApiError && error.status === 409) {
@@ -57,6 +75,14 @@ export function useAutoSync() {
             );
         } else {
           store.setProjectMeta({ syncStatus: "offline" });
+          if (!offlineNoticeShown) {
+            offlineNoticeShown = true;
+            useUiStore
+              .getState()
+              .showNotice(
+                "Не удалось синхронизировать с сервером. Правки сохранены локально.",
+              );
+          }
         }
       } finally {
         inFlight = false;
@@ -74,23 +100,23 @@ export function useAutoSync() {
 
     const unsubscribe = useProjectStore.subscribe((state, previous) => {
       if (state.projectID !== previous.projectID) return;
-      if (!state.dirty) return;
-      const changed =
-        state.name !== previous.name ||
-        state.points !== previous.points ||
-        state.closed !== previous.closed ||
-        state.startS !== previous.startS ||
-        state.finishS !== previous.finishS ||
-        state.kerbs !== previous.kerbs ||
-        state.runoffs !== previous.runoffs ||
-        state.structures !== previous.structures ||
-        state.barriers !== previous.barriers ||
-        state.trackside !== previous.trackside ||
-        state.pitLane !== previous.pitLane ||
-        state.car !== previous.car ||
-        state.lineSettings !== previous.lineSettings;
-      if (changed) schedule();
+      if (projectContentChanged(state, previous)) {
+        changeCount += 1;
+        schedule();
+      }
     });
+
+    // Turning auto-sync on (or logging in while it is on) should flush the
+    // current project instead of waiting for the next edit.
+    const initial = useProjectStore.getState();
+    if (
+      initial.points.length >= 2 &&
+      initial.syncStatus !== "conflict" &&
+      (initial.dirty ||
+        (initial.syncStatus === "local" && initial.revision === null))
+    ) {
+      schedule();
+    }
 
     return () => {
       unsubscribe();

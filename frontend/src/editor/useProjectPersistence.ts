@@ -7,6 +7,7 @@ import {
   loadCurrentProject,
   saveCurrentProject,
 } from "../persistence/localProjects";
+import { projectContentChanged } from "./projectContent";
 import { selectTrackProject, useProjectStore } from "./store";
 
 const SAVE_DEBOUNCE_MS = 450;
@@ -25,8 +26,14 @@ export function useProjectPersistence() {
     if (initial.points.length === 0) {
       const saved = loadCurrentProject();
       if (saved) {
-        initial.loadProject(saved.project, { revision: saved.revision });
+        initial.loadProject(saved.project, {
+          revision: saved.revision,
+          dirty: saved.dirty,
+        });
         focusProject(saved.project.points, saved.project.view);
+        // Persist the restored snapshot (with its migrated UUID) so a legacy
+        // id cannot reappear on the next reload.
+        saveCurrentProject(saved.project, saved.revision, saved.dirty);
         useUiStore
           .getState()
           .showNotice(`Восстановлена локальная трасса «${saved.project.name}»`);
@@ -35,31 +42,34 @@ export function useProjectPersistence() {
 
     let timer: number | undefined;
     const unsubscribe = useProjectStore.subscribe((state, previous) => {
-      const changed =
-        state.name !== previous.name ||
-        state.points !== previous.points ||
-        state.closed !== previous.closed ||
-        state.startS !== previous.startS ||
-        state.finishS !== previous.finishS ||
-        state.kerbs !== previous.kerbs ||
-        state.runoffs !== previous.runoffs ||
-        state.structures !== previous.structures ||
-        state.barriers !== previous.barriers ||
-        state.trackside !== previous.trackside ||
-        state.pitLane !== previous.pitLane ||
-        state.car !== previous.car ||
-        state.lineSettings !== previous.lineSettings;
-      if (!changed) return;
+      const changed = projectContentChanged(state, previous);
+      const wentClean = previous.dirty && !state.dirty;
+      if (!changed && !wentClean) return;
 
       // A project switch (load/reset/import) is not a user edit.
       if (state.projectID !== previous.projectID) return;
+
+      // A completed save (local or cloud) must persist the clean flag
+      // immediately, otherwise a reload would resurrect a stale "unsaved"
+      // state.
+      if (wentClean) {
+        if (state.points.length >= 2) {
+          saveCurrentProject(selectTrackProject(state), state.revision, false);
+        }
+        return;
+      }
+
       if (!state.dirty) useProjectStore.getState().markDirty();
 
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         const current = useProjectStore.getState();
         if (current.points.length >= 2) {
-          saveCurrentProject(selectTrackProject(current), current.revision);
+          saveCurrentProject(
+            selectTrackProject(current),
+            current.revision,
+            current.dirty,
+          );
         } else {
           clearCurrentProject();
         }

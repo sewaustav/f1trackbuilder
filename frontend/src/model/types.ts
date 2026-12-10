@@ -11,7 +11,8 @@ export type Tool =
   | "pit"
   | "pitLimit"
   | "barrier"
-  | "trackside";
+  | "trackside"
+  | "corner";
 
 export type PointType = "smooth" | "corner" | "kink";
 export type ElevationMode = "terrain" | "manual" | "relative";
@@ -119,6 +120,21 @@ export interface TracksideObject {
 export type TracksideObjectDraft = Omit<TracksideObject, "id">;
 
 export type TracksideObjectPatch = Partial<Omit<TracksideObject, "id">>;
+
+/**
+ * Manual corner marker. The number is a string so real-world labels like
+ * "3a" or "10" can be kept exactly; the name is optional.
+ */
+export interface CornerMarker {
+  id: string;
+  lat: number;
+  lon: number;
+  number: string;
+  name?: string;
+}
+
+export type CornerMarkerDraft = Omit<CornerMarker, "id">;
+export type CornerMarkerPatch = Partial<Omit<CornerMarker, "id">>;
 
 /**
  * Kerb catalogue. FIA-style naming is intentionally broad: from flat painted
@@ -462,6 +478,8 @@ export interface TrackProject {
   barriers?: Barrier[];
   /** Trackside infrastructure placed anywhere on the map. */
   trackside?: TracksideObject[];
+  /** Manual corner markers with explicit numbering/names. */
+  corners?: CornerMarker[];
 }
 
 export interface LatLon {
