@@ -28,6 +28,7 @@ import {
 } from "../model/types";
 import { closestInsert } from "../geometry/spline";
 import { getMapView } from "../map/mapRef";
+import { isUUID, newUUID } from "../utils/ids";
 
 interface Snapshot {
   points: TrackPoint[];
@@ -165,10 +166,7 @@ interface ProjectStore {
 const HISTORY_LIMIT = 100;
 
 export function newProjectID(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `project-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return newUUID();
 }
 
 function clonePitLane(pitLane: PitLane): PitLane {
@@ -797,7 +795,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   loadProject: (project, meta) =>
     set((state) => ({
       name: project.name,
-      projectID: project.id,
+      projectID: isUUID(project.id) ? project.id : newProjectID(),
       revision: meta?.revision ?? null,
       dirty: meta?.dirty ?? false,
       syncStatus:

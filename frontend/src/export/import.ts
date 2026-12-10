@@ -35,6 +35,7 @@ import {
   type TracksideKind,
   type TracksideObject,
 } from "../model/types";
+import { isUUID, newUUID } from "../utils/ids";
 
 type JsonRecord = Record<string, unknown>;
 type Coordinate = [number, number];
@@ -89,10 +90,7 @@ function array(value: unknown): unknown[] {
 }
 
 function newId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return newUUID();
 }
 
 function sanitizeCoordinate(value: unknown): Coordinate | null {
@@ -460,9 +458,13 @@ export function normalizeTrackProject(
   const closed = flag(raw.closed, false) && points.length >= 3;
   const startS = closed ? optionalNumber(raw.startS) : null;
   const finishS = closed ? optionalNumber(raw.finishS) : null;
+  // Legacy local snapshots stored ids like `local`, which the API rejects.
+  // Migrate them to a UUID so an old copy can still be saved to the cloud.
+  const rawId = text(raw.id, "");
+  const projectId = isUUID(rawId) ? rawId : newId();
 
   return {
-    id: text(raw.id, newId()),
+    id: projectId,
     schemaVersion: normalizeSchemaVersion(raw.schemaVersion),
     name: text(raw.name, fallbackName),
     closed,

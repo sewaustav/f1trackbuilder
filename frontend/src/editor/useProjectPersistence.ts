@@ -31,6 +31,9 @@ export function useProjectPersistence() {
           dirty: saved.dirty,
         });
         focusProject(saved.project.points, saved.project.view);
+        // Persist the restored snapshot (with its migrated UUID) so a legacy
+        // id cannot reappear on the next reload.
+        saveCurrentProject(saved.project, saved.revision, saved.dirty);
         useUiStore
           .getState()
           .showNotice(`Восстановлена локальная трасса «${saved.project.name}»`);

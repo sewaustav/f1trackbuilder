@@ -353,4 +353,20 @@ describe("importTrackFromGeoJson", () => {
     expect(normalized.runoffs?.[1]?.left).toBeUndefined();
     expect(normalized.runoffs?.[1]?.right).toEqual({ type: "asphalt", widthM: 2 });
   });
+
+  it("migrates a legacy non-UUID project id to a UUID", () => {
+    const normalized = normalizeTrackProject({ ...projectPayload(), id: "local" });
+
+    expect(normalized.id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+    expect(normalized.id).not.toBe("local");
+  });
+
+  it("keeps an existing UUID project id", () => {
+    const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const normalized = normalizeTrackProject({ ...projectPayload(), id });
+
+    expect(normalized.id).toBe(id);
+  });
 });
