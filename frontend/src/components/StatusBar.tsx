@@ -35,6 +35,8 @@ export function StatusBar() {
   const pitPoints = useProjectStore((s) => s.pitLane.points);
   const tool = useProjectStore((s) => s.tool);
   const analysis = useTrackAnalysis();
+  const cornerCount =
+    corners.length > 0 ? corners.length : analysis.corners.length;
 
   return (
     <footer className="status-bar">
@@ -59,7 +61,7 @@ export function StatusBar() {
         {kerbs.length > 0 ? <span>поребрики {kerbs.length}</span> : null}
         {runoffs.length > 0 ? <span>вылеты {runoffs.length}</span> : null}
         {structures.length > 0 ? <span>сооружения {structures.length}</span> : null}
-        {corners.length > 0 ? <span>повороты {corners.length}</span> : null}
+        {cornerCount > 0 ? <span>повороты {cornerCount}</span> : null}
         {pitPoints.length > 0 ? <span>пит {pitPoints.length} т.</span> : null}
         {closed && startS !== null ? (
           <span>

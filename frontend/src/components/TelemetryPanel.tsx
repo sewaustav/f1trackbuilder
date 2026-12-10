@@ -7,7 +7,9 @@ import {
 } from "react";
 
 import type { TrackAnalysis } from "../analysis/analyze";
+import { buildDisplayCorners } from "../analysis/corners";
 import { useUiStore } from "../app/uiStore";
+import { useProjectStore } from "../editor/store";
 import { formatLapTime, formatLength } from "../utils/format";
 import { SPEED_COLOR_STOPS, speedGradientCss } from "../utils/speedColors";
 
@@ -84,6 +86,7 @@ function MiniStat({ label, value }: { label: string; value: string }) {
 
 export function TelemetryPanel({ analysis, closed, startS }: TelemetryPanelProps) {
   const closeTelemetry = useUiStore((s) => s.closeTelemetry);
+  const manualCorners = useProjectStore((s) => s.corners);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<{ x0: number; moved: boolean } | null>(null);
   const [zoom, setZoom] = useState<[number, number] | null>(null);
@@ -102,6 +105,11 @@ export function TelemetryPanel({ analysis, closed, startS }: TelemetryPanelProps
         brake: analysis.brake[index] ?? 0,
       })),
     [stations, analysis.speedKph, analysis.throttle, analysis.brake],
+  );
+
+  const displayCorners = useMemo(
+    () => buildDisplayCorners(analysis, manualCorners),
+    [analysis, manualCorners],
   );
 
   const stats = useMemo(() => {
@@ -266,7 +274,7 @@ export function TelemetryPanel({ analysis, closed, startS }: TelemetryPanelProps
   const speedGrid = [0, 0.25, 0.5, 0.75, 1];
   const laneGrid = [0, 1];
 
-  const corners = analysis.corners.filter(
+  const corners = displayCorners.filter(
     (corner) => corner.apexS >= viewMin && corner.apexS <= viewMax,
   );
 
@@ -453,7 +461,7 @@ export function TelemetryPanel({ analysis, closed, startS }: TelemetryPanelProps
               ))}
 
               {corners.map((corner, index) => (
-                <g key={`corner-${corner.apexS}-${index}`}>
+                <g key={corner.key}>
                   <line
                     x1={x(corner.apexS)}
                     x2={x(corner.apexS)}
@@ -466,7 +474,7 @@ export function TelemetryPanel({ analysis, closed, startS }: TelemetryPanelProps
                     y={SPEED_TOP + (index % 2 === 0 ? 10 : 21)}
                     className="telemetry-corner-label"
                   >
-                    T{index + 1}
+                    T{corner.number}
                   </text>
                 </g>
               ))}

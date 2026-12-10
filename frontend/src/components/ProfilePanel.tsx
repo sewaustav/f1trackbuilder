@@ -6,11 +6,7 @@ import { useUiStore } from "../app/uiStore";
 import { useProjectStore } from "../editor/store";
 import { RACING_LINE_MODES, type RacingLineMode } from "../model/types";
 import { formatLapTime, formatLength, formatPercent } from "../utils/format";
-import {
-  BarrierPlacementSection,
-  CornerPlacementSection,
-  TracksidePlacementSection,
-} from "./PlacementPanel";
+import { BarrierPlacementSection, TracksidePlacementSection } from "./PlacementPanel";
 import { ProfileChart } from "./ProfileChart";
 import { TelemetryPanel } from "./TelemetryPanel";
 
@@ -37,6 +33,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 export function ProfilePanel() {
   const analysis = useTrackAnalysis();
   const points = useProjectStore((s) => s.points);
+  const manualCorners = useProjectStore((s) => s.corners);
   const closed = useProjectStore((s) => s.closed);
   const startS = useProjectStore((s) => s.startS);
   const selectedPointId = useProjectStore((s) => s.selectedPointId);
@@ -122,7 +119,12 @@ export function ProfilePanel() {
           <Stat label="Сброс" value={`${Math.round(profile.descentM)} м`} />
           <Stat label="Уклон" value={formatPercent(profile.maxGradePct)} />
           <Stat label="Бэнкинг" value={`${profile.maxBankingDeg.toFixed(0)}°`} />
-          <Stat label="Повороты" value={String(analysis.corners.length)} />
+          <Stat
+            label="Повороты"
+            value={String(
+              manualCorners.length > 0 ? manualCorners.length : analysis.corners.length,
+            )}
+          />
           <Stat label="Мин. R" value={`${Math.round(analysis.minRadiusM)} м`} />
         </div>
         <div className="profile-actions">
@@ -209,7 +211,7 @@ export function ProfilePanel() {
             type="button"
             className={`chip-toggle${placementOpen ? " active" : ""}`}
             onClick={() => setPlacementOpen((open) => !open)}
-            title="Барьеры, инфраструктура и ручные повороты: типы и постановка на карту"
+            title="Барьеры и инфраструктура: типы и постановка на карту"
           >
             Размещение
           </button>
@@ -228,7 +230,6 @@ export function ProfilePanel() {
         <div className="profile-placement">
           <BarrierPlacementSection />
           <TracksidePlacementSection />
-          <CornerPlacementSection />
         </div>
       ) : null}
 
