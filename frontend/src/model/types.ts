@@ -499,13 +499,13 @@ export interface TerrainSample {
 
 export const DEFAULT_CAR: CarParams = {
   mu: 1.6,
-  accel: 15,
-  brake: 16,
-  vmaxKph: 340,
-  massKg: 798,
+  accel: 12,
+  brake: 45,
+  vmaxKph: 350,
+  massKg: 770,
   powerKw: 750,
-  downforce: 6.5,
-  drag: 1.55,
+  downforce: 3.5,
+  drag: 1.1,
 };
 
 export function createPoint(lat: number, lon: number): TrackPoint {

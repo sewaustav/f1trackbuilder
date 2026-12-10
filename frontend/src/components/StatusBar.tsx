@@ -23,6 +23,24 @@ const TOOL_HINTS: Record<Tool, string> = {
     "Клик по карте — поставить маркер поворота. Номер и название задаются в инспекторе, Enter не нужен: каждый клик добавляет новый маркер.",
 };
 
+const KEY_HINTS: Array<[string, string]> = [
+  ["V", "выбор"],
+  ["D", "рисовать"],
+  ["I", "вставить"],
+  ["K", "поребрик"],
+  ["O", "вылет"],
+  ["T", "мост"],
+  ["L", "пит"],
+  ["M", "лимитатор"],
+  ["S/G", "старт/финиш"],
+  ["C", "замкнуть"],
+  ["N", "барьер"],
+  ["J", "инфраструктура"],
+  ["A", "поворот"],
+  ["P", "профили"],
+  ["B", "свойства"],
+];
+
 export function StatusBar() {
   const points = useProjectStore((s) => s.points);
   const closed = useProjectStore((s) => s.closed);
@@ -76,10 +94,11 @@ export function StatusBar() {
       </div>
       <div className="status-hint">{TOOL_HINTS[tool]}</div>
       <div className="status-keys">
-        <kbd>V</kbd> выбор <kbd>D</kbd> рисовать <kbd>I</kbd> вставить <kbd>K</kbd> поребрик{" "}
-        <kbd>O</kbd> вылет <kbd>T</kbd> мост <kbd>L</kbd> пит <kbd>M</kbd> лимитатор{" "}
-        <kbd>S</kbd>/<kbd>G</kbd> старт/финиш <kbd>C</kbd> замкнуть <kbd>N</kbd> барьер{" "}
-        <kbd>J</kbd> инфраструктура <kbd>A</kbd> поворот <kbd>P</kbd> профили <kbd>B</kbd> свойства
+        {KEY_HINTS.map(([key, label]) => (
+          <span className="status-key" key={key}>
+            <kbd>{key}</kbd> {label}
+          </span>
+        ))}
       </div>
     </footer>
   );

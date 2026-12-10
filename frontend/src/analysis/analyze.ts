@@ -1,5 +1,6 @@
 import { haversineM } from "../geometry/geo";
 import {
+  DEFAULT_CAR,
   DEFAULT_LINE_SETTINGS,
   type CarParams,
   type KerbSection,
@@ -115,13 +116,13 @@ function num(value: number | undefined, fallback: number): number {
 }
 
 function safeMass(car: CarParams): number {
-  return Math.max(200, num(car.massKg, 798));
+  return Math.max(200, num(car.massKg, DEFAULT_CAR.massKg));
 }
 
 /** Vertical load produced by aerodynamic downforce, expressed as acceleration (m/s²). */
 export function downforceAccel(speed: number, car: CarParams): number {
   const v = Math.max(0, speed);
-  const downforce = Math.max(0, num(car.downforce, 6.5));
+  const downforce = Math.max(0, num(car.downforce, DEFAULT_CAR.downforce));
   return (0.5 * AIR_DENSITY * downforce * v * v) / safeMass(car);
 }
 
@@ -138,14 +139,14 @@ function powerAccel(speed: number, car: CarParams): number {
  * emergent from power vs. drag; `vmaxKph` only acts as a hard safety cap.
  */
 function dragDecel(speed: number, car: CarParams): number {
-  const cdA = Math.max(0, num(car.drag, 1.55));
+  const cdA = Math.max(0, num(car.drag, DEFAULT_CAR.drag));
   return (0.5 * AIR_DENSITY * cdA * speed * speed) / safeMass(car);
 }
 
 /** Net longitudinal acceleration available from the engine at a given speed. */
 function driveAccel(speed: number, car: CarParams): number {
   const traction =
-    Math.max(0, num(car.accel, 15)) +
+    Math.max(0, num(car.accel, DEFAULT_CAR.accel)) +
     TRACTION_DOWNFORCE_GAIN * downforceAccel(speed, car);
   return (
     Math.min(traction, powerAccel(speed, car)) -
@@ -157,7 +158,7 @@ function driveAccel(speed: number, car: CarParams): number {
 /** Braking deceleration: mechanical grip plus downforce-enhanced tyres and drag. */
 function brakeDecel(speed: number, car: CarParams): number {
   return (
-    Math.max(0, num(car.brake, 16)) +
+    Math.max(0, num(car.brake, DEFAULT_CAR.brake)) +
     BRAKE_DOWNFORCE_GAIN * downforceAccel(speed, car) +
     dragDecel(speed, car)
   );
@@ -186,8 +187,11 @@ function cornerSpeed(
   const radius = Math.max(4, 1 / Math.max(1e-7, Math.abs(curvature)));
   const base = lateralAccelForBanking(bankingDeg, car.mu);
   const q =
-    (0.5 * AIR_DENSITY * Math.max(0, num(car.downforce, 6.5))) / safeMass(car);
-  const vmax = Math.max(5, num(car.vmaxKph, 340) / 3.6);
+    (0.5 *
+      AIR_DENSITY *
+      Math.max(0, num(car.downforce, DEFAULT_CAR.downforce))) /
+    safeMass(car);
+  const vmax = Math.max(5, num(car.vmaxKph, DEFAULT_CAR.vmaxKph) / 3.6);
 
   let vSquared: number;
   const denom = 1 - q * radius;
@@ -217,7 +221,7 @@ function computeSpeeds(
   const count = closed && n > 1 ? n - 1 : n;
   if (count === 0) return { speeds: [], lapTimeS: 0, maxLateralG: 0 };
 
-  const vmax = Math.max(5, num(car.vmaxKph, 340) / 3.6);
+  const vmax = Math.max(5, num(car.vmaxKph, DEFAULT_CAR.vmaxKph) / 3.6);
   const v = new Array<number>(count);
   const dsEdge = new Array<number>(count);
 
