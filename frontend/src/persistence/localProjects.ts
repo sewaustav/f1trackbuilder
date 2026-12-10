@@ -15,12 +15,15 @@ export interface LocalProjectMeta {
 }
 
 interface LocalProjectRecord extends LocalProjectMeta {
+  /** Whether the snapshot has edits that were never confirmed by the server. */
+  dirty: boolean;
   project: TrackProject;
 }
 
 export interface LoadedLocalProject {
   project: TrackProject;
   revision: number | null;
+  dirty: boolean;
 }
 
 function storage(): Storage | null {
@@ -76,6 +79,7 @@ function readRecord(value: unknown): LocalProjectRecord | null {
     points,
     closed: project.closed === true,
     revision: readRevision(value.revision),
+    dirty: value.dirty === true,
     project: value.project as unknown as TrackProject,
   };
 }
@@ -91,11 +95,13 @@ function readSaved(): LocalProjectRecord[] {
 export function saveCurrentProject(
   project: TrackProject,
   revision: number | null,
+  dirty: boolean,
 ): void {
   try {
     writeJson(CURRENT_KEY, {
       savedAt: new Date().toISOString(),
       revision,
+      dirty,
       project,
     });
   } catch {
@@ -110,6 +116,7 @@ export function loadCurrentProject(): LoadedLocalProject | null {
     return {
       project: normalizeTrackProject(payload.project, "Восстановленная трасса"),
       revision: readRevision(payload.revision),
+      dirty: payload.dirty === true,
     };
   } catch {
     return null;
@@ -142,6 +149,7 @@ export function listLocalProjects(): LocalProjectMeta[] {
 export function saveLocalProject(
   project: TrackProject,
   revision: number | null,
+  dirty: boolean,
 ): LocalProjectMeta {
   const record: LocalProjectRecord = {
     id: project.id,
@@ -150,6 +158,7 @@ export function saveLocalProject(
     points: project.points.length,
     closed: project.closed,
     revision,
+    dirty,
     project: JSON.parse(JSON.stringify(project)) as TrackProject,
   };
 
@@ -184,6 +193,7 @@ export function loadLocalProject(id: string): LoadedLocalProject | null {
     return {
       project: normalizeTrackProject(record.project, record.name),
       revision: record.revision,
+      dirty: record.dirty,
     };
   } catch {
     return null;

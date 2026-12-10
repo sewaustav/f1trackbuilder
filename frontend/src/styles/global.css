@@ -2161,6 +2161,28 @@ kbd {
   flex: 1 1 140px;
 }
 
+.cloud-save {
+  color: var(--text);
+  border-color: rgba(225, 6, 0, 0.55);
+}
+
+.cloud-save:hover {
+  border-color: var(--red);
+}
+
+.cloud-autosync {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.cloud-autosync input {
+  accent-color: var(--red);
+}
+
 .cloud-hint {
   font-size: 11px;
   color: var(--muted);

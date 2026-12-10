@@ -52,7 +52,7 @@ type Elevation struct {
 }
 
 func Load() (Config, error) {
-	corsOrigins := splitCSV(env("CORS_ORIGINS", "http://localhost:5173"))
+	corsOrigins := splitCSV(env("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"))
 	cfg := Config{
 		AppEnv:          env("APP_ENV", "development"),
 		LogLevel:        env("LOG_LEVEL", "info"),

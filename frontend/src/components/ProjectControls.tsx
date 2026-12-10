@@ -32,6 +32,8 @@ function stripExtension(fileName: string): string {
 export function ProjectControls() {
   const fileRef = useRef<HTMLInputElement>(null);
   const showNotice = useUiStore((s) => s.showNotice);
+  const autoSync = useUiStore((s) => s.autoSync);
+  const setAutoSync = useUiStore((s) => s.setAutoSync);
   const authenticated = useAuthStore((s) => s.status === "authenticated");
 
   const [saved, setSaved] = useState(() => listLocalProjects());
@@ -96,14 +98,27 @@ export function ProjectControls() {
       return;
     }
     try {
-      const meta = saveLocalProject(selectTrackProject(state), state.revision);
+      // For a signed-in user the cloud is authoritative, so a local copy keeps
+      // the pending flag; without a session the local copy *is* the saved
+      // version.
+      const pendingCloud = authenticated ? state.dirty : false;
+      const meta = saveLocalProject(
+        selectTrackProject(state),
+        state.revision,
+        pendingCloud,
+      );
       refresh();
       setSelectedId(meta.id);
-      // A local copy does not clear a pending cloud save for a linked project.
-      if (state.revision === null) {
+      // A local copy never satisfies the cloud: when signed in, keep `dirty`
+      // so auto-sync and the sync badge still reflect the pending server write.
+      if (!authenticated) {
         useProjectStore.getState().markSaved("local");
       }
-      showNotice(`Сохранено локально: «${meta.name}»`);
+      showNotice(
+        authenticated
+          ? `Локальная копия сохранена: «${meta.name}». Для сервера нажми «Сохранить в облако».`
+          : `Сохранено локально: «${meta.name}»`,
+      );
     } catch (error) {
       showNotice(error instanceof Error ? error.message : "Не удалось сохранить");
     }
@@ -120,7 +135,7 @@ export function ProjectControls() {
     }
     useProjectStore.getState().loadProject(loaded.project, {
       revision: loaded.revision,
-      syncStatus: loaded.revision === null ? "local" : "synced",
+      dirty: loaded.dirty,
     });
     focusProject(loaded.project.points, loaded.project.view);
     showNotice(`Загружено: «${loaded.project.name}»`);
@@ -241,9 +256,9 @@ export function ProjectControls() {
         type="button"
         className="ghost-button"
         onClick={handleLocalSave}
-        title="Сохранить трассу в браузере"
+        title="Сохранить трассу в браузере (локальная копия, не на сервере)"
       >
-        Сохранить
+        Локально
       </button>
       <select
         value={selectedId}
@@ -276,12 +291,12 @@ export function ProjectControls() {
           <>
             <button
               type="button"
-              className="ghost-button"
+              className="ghost-button cloud-save"
               onClick={() => void handleCloudSave()}
               disabled={busy}
               title="Сохранить текущую трассу на сервере"
             >
-              В облако
+              Сохранить в облако
             </button>
             <select
               value={cloudId}
@@ -308,6 +323,17 @@ export function ProjectControls() {
             >
               ×
             </button>
+            <label
+              className="cloud-autosync"
+              title="Автоматически сохранять изменения на сервере после каждого редактирования"
+            >
+              <input
+                type="checkbox"
+                checked={autoSync}
+                onChange={(event) => setAutoSync(event.target.checked)}
+              />
+              Авто
+            </label>
           </>
         ) : (
           <span className="cloud-hint">Войдите, чтобы хранить проекты в облаке</span>

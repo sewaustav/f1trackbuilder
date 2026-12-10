@@ -158,9 +158,18 @@ export function CornerPanel({ listsCollapsed }: CornerPanelProps) {
                         value={
                           markers.find((marker) => marker.id === corner.id)?.number ?? ""
                         }
+                        placeholder={corner.number}
                         onChange={(e) => {
                           if (corner.id)
                             updateCorner(corner.id, { number: e.target.value });
+                        }}
+                        onBlur={() => {
+                          const stored = markers.find(
+                            (marker) => marker.id === corner.id,
+                          )?.number;
+                          if (corner.id && !stored?.trim()) {
+                            updateCorner(corner.id, { number: corner.number });
+                          }
                         }}
                       />
                     </label>

@@ -30,6 +30,7 @@ func TestDatabaseURLOverride(t *testing.T) {
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://custom")
 	t.Setenv("BACKEND_PORT", "")
+	t.Setenv("CORS_ORIGINS", "")
 	t.Setenv("ELEVATION_MAX_BATCH", "")
 	t.Setenv("ELEVATION_PROVIDER", "terrarium")
 	t.Setenv("AUTH_ACCESS_TTL_MINUTES", "")
@@ -54,6 +55,11 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.Auth.RefreshTTL != 720*time.Hour {
 		t.Fatalf("refresh ttl: got %s", cfg.Auth.RefreshTTL)
+	}
+	if len(cfg.CORSOrigins) != 2 ||
+		cfg.CORSOrigins[0] != "http://localhost:5173" ||
+		cfg.CORSOrigins[1] != "http://127.0.0.1:5173" {
+		t.Fatalf("cors origins: got %v", cfg.CORSOrigins)
 	}
 }
 

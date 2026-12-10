@@ -150,6 +150,7 @@ interface ProjectStore {
       revision?: number | null;
       syncStatus?: SyncStatus;
       lastSavedAt?: string | null;
+      dirty?: boolean;
     },
   ) => void;
   setProjectMeta: (
@@ -798,9 +799,14 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       name: project.name,
       projectID: project.id,
       revision: meta?.revision ?? null,
-      dirty: false,
+      dirty: meta?.dirty ?? false,
       syncStatus:
-        meta?.syncStatus ?? (meta?.revision != null ? "synced" : "local"),
+        meta?.syncStatus ??
+        (meta?.revision != null
+          ? meta.dirty
+            ? "dirty"
+            : "synced"
+          : "local"),
       lastSavedAt: meta?.lastSavedAt ?? null,
       points: project.points.map((point) => ({ ...point })),
       closed: project.closed,
@@ -850,7 +856,13 @@ export function selectTrackProject(state: ProjectStore): TrackProject {
     structures: state.structures,
     barriers: state.barriers,
     trackside: state.trackside,
-    corners: state.corners,
+    // The cloud validator rejects empty numbers, while the UI treats an empty
+    // field as "number automatically". Normalize on every save path so a
+    // cleared inline field cannot block synchronization.
+    corners: state.corners.map((corner, index) => ({
+      ...corner,
+      number: corner.number.trim() || String(index + 1),
+    })),
     pitLane: state.pitLane,
     lineSettings: state.lineSettings,
     units: "metric",
