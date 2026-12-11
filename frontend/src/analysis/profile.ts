@@ -1,6 +1,11 @@
 import { bearingDeg, haversineM } from "../geometry/geo";
 import { CATMULL_SAMPLES, sampleTrack } from "../geometry/spline";
-import type { TerrainSample, TrackPoint, TrackStructure } from "../model/types";
+import type {
+  TerrainSample,
+  TrackPoint,
+  TrackSegment,
+  TrackStructure,
+} from "../model/types";
 import { structureDeltaAt } from "./structures";
 
 const DEG = Math.PI / 180;
@@ -23,6 +28,8 @@ export interface ProfileStation {
   curvature: number;
   radiusM: number;
   controlIndex: number | null;
+  /** control-point spline segment this station belongs to */
+  segmentIndex: number;
 }
 
 export interface TrackProfile {
@@ -142,11 +149,73 @@ export function effectiveControlElevation(point: TrackPoint, terrainEle: number)
   return terrainEle;
 }
 
+interface ControlSeries {
+  distances: number[];
+  values: number[];
+}
+
+function segmentMidDistance(
+  controlS: number[],
+  fromIndex: number,
+  toIndex: number,
+  length: number,
+  closed: boolean,
+): number {
+  const a = controlS[fromIndex];
+  const b =
+    closed && toIndex === 0 && fromIndex === controlS.length - 1
+      ? controlS[toIndex] + length
+      : controlS[toIndex];
+  return ((a + b) / 2) % Math.max(1e-6, length);
+}
+
+/**
+ * Adds virtual control values at segment midpoints. This keeps a segment
+ * override local to that segment while the rest of the track still
+ * interpolates from the control points.
+ */
+function withSegmentOverrides(
+  points: TrackPoint[],
+  controlS: number[],
+  baseValues: number[],
+  length: number,
+  closed: boolean,
+  segments: TrackSegment[],
+  read: (segment: TrackSegment, midS: number) => number | null | undefined,
+): ControlSeries {
+  const indexById = new Map(points.map((point, index) => [point.id, index]));
+  const entries = controlS.map((s, index) => ({ s, value: baseValues[index] }));
+
+  for (const segment of segments) {
+    const fromIndex = indexById.get(segment.fromId);
+    const toIndex = indexById.get(segment.toId);
+    if (fromIndex === undefined || toIndex === undefined) continue;
+    const nextIndex =
+      fromIndex + 1 < points.length
+        ? fromIndex + 1
+        : closed
+          ? 0
+          : -1;
+    if (toIndex !== nextIndex) continue;
+    const midS = segmentMidDistance(controlS, fromIndex, toIndex, length, closed);
+    const value = read(segment, midS);
+    if (value === null || value === undefined || !Number.isFinite(value)) continue;
+    entries.push({ s: midS, value });
+  }
+
+  entries.sort((a, b) => a.s - b.s);
+  return {
+    distances: entries.map((entry) => entry.s),
+    values: entries.map((entry) => entry.value),
+  };
+}
+
 export function buildProfile(
   points: TrackPoint[],
   closed: boolean,
   terrain: TerrainSample[],
   structures: TrackStructure[] = [],
+  segments: TrackSegment[] = [],
 ): TrackProfile {
   const samples = sampleTrack(points, closed);
   const n = samples.length;
@@ -165,6 +234,37 @@ export function buildProfile(
   );
   const corrections = controlEle.map((e, i) => e - controlTerrain[i]);
 
+  const elevationSeries = withSegmentOverrides(
+    points,
+    controlS,
+    corrections,
+    length,
+    closed,
+    segments,
+    (segment, midS) =>
+      segment.eleOverride === null || segment.eleOverride === undefined
+        ? null
+        : segment.eleOverride - terrainElevationAt(midS, terrain),
+  );
+  const bankingSeries = withSegmentOverrides(
+    points,
+    controlS,
+    points.map((p) => p.bankingDeg),
+    length,
+    closed,
+    segments,
+    (segment) => segment.bankingOverrideDeg,
+  );
+  const widthSeries = withSegmentOverrides(
+    points,
+    controlS,
+    points.map((p) => p.widthM),
+    length,
+    closed,
+    segments,
+    (segment) => segment.widthM,
+  );
+
   const controlAt = new Map<number, number>();
   points.forEach((_, i) => {
     const sampleIndex = Math.min(i * CATMULL_SAMPLES, n - 1);
@@ -180,19 +280,25 @@ export function buildProfile(
     stationTerrain[i] = base;
     stationEle[i] =
       base +
-      interpolateControl(s[i], controlS, corrections, closed, length) +
+      interpolateControl(
+        s[i],
+        elevationSeries.distances,
+        elevationSeries.values,
+        closed,
+        length,
+      ) +
       structureDeltaAt(s[i], structures, length, closed);
     stationBanking[i] = interpolateControl(
       s[i],
-      controlS,
-      points.map((p) => p.bankingDeg),
+      bankingSeries.distances,
+      bankingSeries.values,
       closed,
       length,
     );
     stationWidth[i] = interpolateControl(
       s[i],
-      controlS,
-      points.map((p) => p.widthM),
+      widthSeries.distances,
+      widthSeries.values,
       closed,
       length,
     );
@@ -262,6 +368,7 @@ export function buildProfile(
       curvature,
       radiusM: Math.min(radiusM, 1e7),
       controlIndex: controlAt.get(i) ?? null,
+      segmentIndex: samples[i].segment,
     };
   }
 

@@ -6,6 +6,7 @@ import type {
   Polygon,
 } from "geojson";
 
+import { CATMULL_SAMPLES } from "./spline";
 import {
   KERB_SPECS,
   MIN_BARRIER_POINTS,
@@ -40,12 +41,19 @@ export interface ShapeStation {
   gradePct: number;
   bankingDeg: number;
   s: number;
+  /** control-point spline segment this station belongs to */
+  segmentIndex?: number;
 }
 
 export interface TrackSegmentProperties {
   grade: number;
   banking: number;
   s: number;
+  /** index/id of the control points bounding this piece of track */
+  fromIndex: number;
+  toIndex: number;
+  fromId: string;
+  toId: string;
 }
 
 /** Number of unique stations (the last closed sample duplicates the first). */
@@ -138,7 +146,8 @@ export function buildTrackPolygon(
  */
 export function buildTrackSegments(
   stations: ShapeStation[],
-  _closed: boolean,
+  closed: boolean,
+  controlIds: string[] = [],
 ): FeatureCollection<Polygon, TrackSegmentProperties> {
   const n = stations.length;
   const features: Feature<Polygon, TrackSegmentProperties>[] = [];
@@ -151,12 +160,24 @@ export function buildTrackSegments(
     const b = stations[i + 1];
     const ea = stationEdges(a);
     const eb = stationEdges(b);
+    const fromIndex =
+      a.segmentIndex ?? Math.min(Math.floor(i / CATMULL_SAMPLES), controlIds.length - 1);
+    const controlCount = controlIds.length;
+    const toIndex = controlCount
+      ? closed
+        ? (fromIndex + 1) % controlCount
+        : Math.min(fromIndex + 1, controlCount - 1)
+      : -1;
     features.push({
       type: "Feature",
       properties: {
         grade: (a.gradePct + b.gradePct) * 0.5,
         banking: (a.bankingDeg + b.bankingDeg) * 0.5,
         s: (a.s + b.s) * 0.5,
+        fromIndex,
+        toIndex,
+        fromId: controlIds[fromIndex] ?? "",
+        toId: controlIds[toIndex] ?? "",
       },
       geometry: {
         type: "Polygon",

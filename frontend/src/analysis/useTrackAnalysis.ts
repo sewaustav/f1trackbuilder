@@ -14,6 +14,7 @@ export function useTrackAnalysis() {
   const kerbs = useProjectStore((s) => s.kerbs);
   const runoffs = useProjectStore((s) => s.runoffs);
   const structures = useProjectStore((s) => s.structures);
+  const segments = useProjectStore((s) => s.segments);
   const lineSettings = useProjectStore((s) => s.lineSettings);
 
   return useMemo(
@@ -25,6 +26,7 @@ export function useTrackAnalysis() {
         kerbs,
         runoffs,
         structures,
+        segments,
         lineSettings,
       }),
     [
@@ -37,6 +39,7 @@ export function useTrackAnalysis() {
       kerbs,
       runoffs,
       structures,
+      segments,
       lineSettings,
     ],
   );

@@ -7,6 +7,7 @@ import type {
   RacingLineSettings,
   RunOffSection,
   TrackPoint,
+  TrackSegment,
   TrackStructure,
   TracksideObject,
 } from "../model/types";
@@ -26,6 +27,7 @@ export interface ProjectContent {
   kerbs: KerbSection[];
   runoffs: RunOffSection[];
   structures: TrackStructure[];
+  segments: TrackSegment[];
   barriers: Barrier[];
   trackside: TracksideObject[];
   corners: CornerMarker[];
@@ -51,6 +53,7 @@ export function projectContentChanged(
     current.kerbs !== previous.kerbs ||
     current.runoffs !== previous.runoffs ||
     current.structures !== previous.structures ||
+    current.segments !== previous.segments ||
     current.barriers !== previous.barriers ||
     current.trackside !== previous.trackside ||
     current.corners !== previous.corners ||

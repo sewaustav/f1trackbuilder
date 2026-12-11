@@ -9,6 +9,7 @@ import {
   type RunOffSection,
   type TerrainSample,
   type TrackPoint,
+  type TrackSegment,
   type TrackStructure,
 } from "../model/types";
 import { buildProfile, type TrackProfile } from "./profile";
@@ -109,6 +110,7 @@ export interface AnalyzeOptions {
   kerbs?: KerbSection[];
   runoffs?: RunOffSection[];
   structures?: TrackStructure[];
+  segments?: TrackSegment[];
   lineSettings?: RacingLineSettings;
 }
 
@@ -408,9 +410,10 @@ export function analyzeTrack(
   const kerbs = options.kerbs ?? [];
   const runoffs = options.runoffs ?? [];
   const structures = options.structures ?? [];
+  const segments = options.segments ?? [];
   const lineSettings = options.lineSettings ?? DEFAULT_LINE_SETTINGS;
 
-  const profile = buildProfile(points, closed, terrain, structures);
+  const profile = buildProfile(points, closed, terrain, structures, segments);
   const limits = combineSideLimits(
     profile.stations.length,
     buildKerbLimits(profile.stations, kerbs),

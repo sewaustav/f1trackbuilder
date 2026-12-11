@@ -25,6 +25,7 @@ function station(
     curvature: 0,
     radiusM: 1e7,
     controlIndex: null,
+    segmentIndex: 0,
   };
 }
 

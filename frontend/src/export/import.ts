@@ -30,6 +30,7 @@ import {
   type RunOffType,
   type TrackPoint,
   type TrackProject,
+  type TrackSegment,
   type TrackStructure,
   type TrackStructureKind,
   type TracksideKind,
@@ -359,6 +360,52 @@ function normalizeTrackside(raw: unknown): TracksideObject[] {
     .filter((item): item is TracksideObject => item !== null);
 }
 
+function normalizeSegments(
+  raw: unknown,
+  points: TrackPoint[],
+  closed: boolean,
+): TrackSegment[] {
+  const indexById = new Map(points.map((point, index) => [point.id, index]));
+  const seen = new Set<string>();
+  return array(raw)
+    .filter(isRecord)
+    .map((item): TrackSegment | null => {
+      const fromId = text(item.fromId, "").trim();
+      const toId = text(item.toId, "").trim();
+      const fromIndex = indexById.get(fromId);
+      const toIndex = indexById.get(toId);
+      if (fromIndex === undefined || toIndex === undefined) return null;
+      const adjacent = closed
+        ? toIndex === (fromIndex + 1) % points.length
+        : toIndex === fromIndex + 1;
+      if (!adjacent) return null;
+
+      const segment: TrackSegment = { fromId, toId };
+      const width = optionalNumber(item.widthM);
+      if (width !== null) segment.widthM = Math.max(3, Math.min(60, width));
+      if (item.surface === "asphalt") segment.surface = "asphalt";
+      const ele = optionalNumber(item.eleOverride);
+      if (ele !== null) segment.eleOverride = ele;
+      const banking = optionalNumber(item.bankingOverrideDeg);
+      if (banking !== null) {
+        segment.bankingOverrideDeg = Math.max(-30, Math.min(45, banking));
+      }
+      if (
+        segment.widthM === undefined &&
+        segment.surface === undefined &&
+        segment.eleOverride === undefined &&
+        segment.bankingOverrideDeg === undefined
+      ) {
+        return null;
+      }
+      const key = `${fromId}:${toId}`;
+      if (seen.has(key)) return null;
+      seen.add(key);
+      return segment;
+    })
+    .filter((item): item is TrackSegment => item !== null);
+}
+
 function normalizeCorners(raw: unknown): CornerMarker[] {
   return array(raw)
     .filter(isRecord)
@@ -475,6 +522,7 @@ export function normalizeTrackProject(
     kerbs: normalizeKerbs(raw.kerbs),
     runoffs: normalizeRunoffs(raw.runoffs),
     structures: normalizeStructures(raw.structures),
+    segments: normalizeSegments(raw.segments, points, closed),
     barriers: normalizeBarriers(raw.barriers),
     trackside: normalizeTrackside(raw.trackside),
     corners: normalizeCorners(raw.corners),

@@ -40,10 +40,12 @@ export function PropertiesPanel() {
   const kerbs = useProjectStore((s) => s.kerbs);
   const runoffs = useProjectStore((s) => s.runoffs);
   const structures = useProjectStore((s) => s.structures);
+  const segments = useProjectStore((s) => s.segments);
   const pitLane = useProjectStore((s) => s.pitLane);
   const selectedKerbId = useProjectStore((s) => s.selectedKerbId);
   const selectedRunoffId = useProjectStore((s) => s.selectedRunoffId);
   const selectedStructureId = useProjectStore((s) => s.selectedStructureId);
+  const selectedSegment = useProjectStore((s) => s.selectedSegment);
   const car = useProjectStore((s) => s.car);
   const updatePoint = useProjectStore((s) => s.updatePoint);
   const updateCar = useProjectStore((s) => s.updateCar);
@@ -60,6 +62,9 @@ export function PropertiesPanel() {
   const updateStructure = useProjectStore((s) => s.updateStructure);
   const deleteStructure = useProjectStore((s) => s.deleteStructure);
   const selectStructure = useProjectStore((s) => s.selectStructure);
+  const updateSegment = useProjectStore((s) => s.updateSegment);
+  const clearSegment = useProjectStore((s) => s.clearSegment);
+  const selectSegment = useProjectStore((s) => s.selectSegment);
   const updatePitLane = useProjectStore((s) => s.updatePitLane);
   const setPitLimiterStart = useProjectStore((s) => s.setPitLimiterStart);
   const removeLastPitPoint = useProjectStore((s) => s.removeLastPitPoint);
@@ -75,6 +80,19 @@ export function PropertiesPanel() {
   const analysis = useTrackAnalysis();
 
   const index = point ? points.findIndex((p) => p.id === point.id) + 1 : 0;
+  const segmentFromIndex = selectedSegment
+    ? points.findIndex((p) => p.id === selectedSegment.fromId)
+    : -1;
+  const segmentToIndex = selectedSegment
+    ? points.findIndex((p) => p.id === selectedSegment.toId)
+    : -1;
+  const activeSegment = selectedSegment
+    ? segments.find(
+        (segment) =>
+          segment.fromId === selectedSegment.fromId &&
+          segment.toId === selectedSegment.toId,
+      )
+    : undefined;
   const terrainEle = point ? analysis.profile.controlTerrain[index - 1] : undefined;
   const effectiveEle = point ? analysis.profile.controlEle[index - 1] : undefined;
   const pitLength = pitLaneLengthM(pitLane);
@@ -298,6 +316,74 @@ export function PropertiesPanel() {
           </div>
         )}
       </section>
+
+      {selectedSegment && segmentFromIndex >= 0 && segmentToIndex >= 0 ? (
+        <section className="panel-section">
+          <h2 className="panel-title">
+            Участок {segmentFromIndex + 1}–{segmentToIndex + 1}
+          </h2>
+          <div className="panel-body">
+            <p className="panel-hint">
+              Переопределения действуют только на выбранный участок. Пустое
+              поле означает значение из контрольных точек.
+            </p>
+            <NumberField
+              label="Ширина участка"
+              value={activeSegment?.widthM ?? null}
+              min={3}
+              max={60}
+              step={0.5}
+              suffix="м"
+              onChange={(widthM) =>
+                updateSegment(selectedSegment.fromId, selectedSegment.toId, {
+                  widthM,
+                })
+              }
+            />
+            <NumberField
+              label="Бэнкинг участка"
+              value={activeSegment?.bankingOverrideDeg ?? null}
+              min={-30}
+              max={45}
+              step={0.5}
+              suffix="°"
+              onChange={(bankingOverrideDeg) =>
+                updateSegment(selectedSegment.fromId, selectedSegment.toId, {
+                  bankingOverrideDeg,
+                })
+              }
+            />
+            <NumberField
+              label="Высота участка"
+              value={activeSegment?.eleOverride ?? null}
+              step={0.5}
+              suffix="м"
+              onChange={(eleOverride) =>
+                updateSegment(selectedSegment.fromId, selectedSegment.toId, {
+                  eleOverride,
+                })
+              }
+            />
+            <div className="panel-compact-row">
+              <button
+                type="button"
+                className="ghost-button small"
+                onClick={() => clearSegment(selectedSegment.fromId, selectedSegment.toId)}
+                disabled={!activeSegment}
+              >
+                Сбросить участок
+              </button>
+              <button
+                type="button"
+                className="ghost-button small"
+                onClick={() => selectSegment(null)}
+              >
+                Закрыть
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       {closed ? (
         <section className="panel-section">

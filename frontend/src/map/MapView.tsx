@@ -51,6 +51,7 @@ import { SPEED_COLOR_STOPS } from "../utils/speedColors";
 
 const TRACK_SOURCE = "track-surface";
 const SEGMENT_SOURCE = "track-segments";
+const SEGMENT_SELECTION_SOURCE = "track-segment-selection";
 const DRAFT_SOURCE = "draft-line";
 const POINTS_SOURCE = "track-points";
 const SELECTED_SOURCE = "selected-point";
@@ -243,6 +244,7 @@ export function MapView() {
   const selectedKerbId = useProjectStore((s) => s.selectedKerbId);
   const selectedRunoffId = useProjectStore((s) => s.selectedRunoffId);
   const selectedStructureId = useProjectStore((s) => s.selectedStructureId);
+  const selectedSegment = useProjectStore((s) => s.selectedSegment);
   const selectedBarrierId = useProjectStore((s) => s.selectedBarrierId);
   const selectedTracksideObjectId = useProjectStore((s) => s.selectedTracksideObjectId);
   const selectedCornerId = useProjectStore((s) => s.selectedCornerId);
@@ -264,9 +266,25 @@ export function MapView() {
   const sources = useMemo(() => {
     const stations = analysis.profile.stations;
     const rect = buildTrackPolygon(stations, closed);
+    const segments = buildTrackSegments(
+      stations,
+      closed,
+      points.map((point) => point.id),
+    );
+    const segmentSelection = selectedSegment
+      ? {
+          type: "FeatureCollection" as const,
+          features: segments.features.filter(
+            (feature) =>
+              feature.properties.fromId === selectedSegment.fromId &&
+              feature.properties.toId === selectedSegment.toId,
+          ),
+        }
+      : emptyCollection();
     return {
       polygon: polygonFeature(rect),
-      segments: buildTrackSegments(stations, closed),
+      segments,
+      segmentSelection,
       chevrons: buildGradeChevrons(stations, closed),
       gradeLabels: buildGradeLabels(stations, closed),
       bankingTicks: buildBankingTicks(stations, closed),
@@ -289,6 +307,8 @@ export function MapView() {
     closed,
     startS,
     finishS,
+    points,
+    selectedSegment,
     kerbs,
     runoffs,
     structures,
@@ -350,6 +370,10 @@ export function MapView() {
     map.on("load", () => {
       map.addSource(TRACK_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(SEGMENT_SOURCE, { type: "geojson", data: emptyCollection() });
+      map.addSource(SEGMENT_SELECTION_SOURCE, {
+        type: "geojson",
+        data: emptyCollection(),
+      });
       map.addSource(DRAFT_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(POINTS_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(SELECTED_SOURCE, { type: "geojson", data: emptyCollection() });
@@ -378,6 +402,13 @@ export function MapView() {
         type: "fill",
         source: TRACK_SOURCE,
         paint: { "fill-color": "#343a41", "fill-opacity": 0.94 },
+      });
+      // Transparent hit target used to resolve a click to a control-point pair.
+      map.addLayer({
+        id: "segment-hit",
+        type: "fill",
+        source: SEGMENT_SOURCE,
+        paint: { "fill-color": "#000000", "fill-opacity": 0.01 },
       });
       map.addLayer({
         id: "track-outline",
@@ -949,6 +980,19 @@ export function MapView() {
         },
       });
       map.addLayer({
+        id: "segment-selection",
+        type: "fill",
+        source: SEGMENT_SELECTION_SOURCE,
+        paint: { "fill-color": "#facc15", "fill-opacity": 0.42 },
+      });
+      map.addLayer({
+        id: "segment-selection-outline",
+        type: "line",
+        source: SEGMENT_SELECTION_SOURCE,
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#fde047", "line-width": 2.5 },
+      });
+      map.addLayer({
         id: "track-points",
         type: "circle",
         source: POINTS_SOURCE,
@@ -1400,6 +1444,17 @@ export function MapView() {
           state.selectCorner(null);
           return;
         }
+        const segmentHits = map.queryRenderedFeatures(e.point, {
+          layers: ["segment-hit"],
+        });
+        if (segmentHits.length) {
+          const fromId = String(segmentHits[0].properties?.fromId ?? "");
+          const toId = String(segmentHits[0].properties?.toId ?? "");
+          if (fromId && toId) {
+            state.selectSegment({ fromId, toId });
+            return;
+          }
+        }
         state.selectPoint(null);
         state.selectKerb(null);
         state.selectRunoff(null);
@@ -1407,6 +1462,7 @@ export function MapView() {
         state.selectBarrier(null);
         state.selectTracksideObject(null);
         state.selectCorner(null);
+        state.selectSegment(null);
       }
     });
 
@@ -1582,7 +1638,14 @@ export function MapView() {
 
       if (state.tool === "select") {
         const hits = map.queryRenderedFeatures(e.point, { layers: ["track-points"] });
-        map.getCanvas().style.cursor = hits.length ? "grab" : "";
+        if (hits.length) {
+          map.getCanvas().style.cursor = "grab";
+        } else {
+          const segmentHits = map.queryRenderedFeatures(e.point, {
+            layers: ["segment-hit"],
+          });
+          map.getCanvas().style.cursor = segmentHits.length ? "pointer" : "";
+        }
       }
     });
 
@@ -1618,6 +1681,9 @@ export function MapView() {
 
     (map.getSource(TRACK_SOURCE) as GeoJSONSource | undefined)?.setData(sources.polygon);
     (map.getSource(SEGMENT_SOURCE) as GeoJSONSource | undefined)?.setData(sources.segments);
+    (map.getSource(SEGMENT_SELECTION_SOURCE) as GeoJSONSource | undefined)?.setData(
+      sources.segmentSelection,
+    );
     (map.getSource(GRADE_CHEVRON_SOURCE) as GeoJSONSource | undefined)?.setData(
       sources.chevrons,
     );

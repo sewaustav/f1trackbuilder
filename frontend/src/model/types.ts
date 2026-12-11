@@ -431,6 +431,25 @@ export interface TrackPoint {
   locked: boolean;
 }
 
+/**
+ * Per-segment overrides. A segment is identified by its two adjacent control
+ * points; leaving a field undefined keeps the value interpolated from points.
+ */
+export interface TrackSegment {
+  fromId: string;
+  toId: string;
+  widthM?: number;
+  surface?: "asphalt";
+  eleOverride?: number | null;
+  bankingOverrideDeg?: number | null;
+}
+
+/** Currently selected track segment in the editor. */
+export interface SegmentSelection {
+  fromId: string;
+  toId: string;
+}
+
 export interface CarParams {
   /** low-speed tyre grip coefficient */
   mu: number;
@@ -464,6 +483,8 @@ export interface TrackProject {
   finishS?: number | null;
   /** kerb sections along the centerline */
   kerbs?: KerbSection[];
+  /** optional per-segment overrides (width, surface, elevation, banking) */
+  segments?: TrackSegment[];
   /** run-off zones outside the track edge */
   runoffs?: RunOffSection[];
   /** bridges / tunnels that allow the track to cross itself */
