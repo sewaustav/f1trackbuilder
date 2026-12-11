@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
+import type { TrackProfile } from "../analysis/profile";
 import { terrainSignature } from "../analysis/terrain";
 import { useUiStore } from "../app/uiStore";
 import { useProjectStore } from "../editor/store";
+import { getMap } from "../map/mapRef";
 import { RACING_LINE_MODES, type RacingLineMode } from "../model/types";
 import { formatLapTime, formatLength, formatPercent } from "../utils/format";
 import { BarrierPlacementSection, TracksidePlacementSection } from "./PlacementPanel";
@@ -19,6 +21,23 @@ function extents(values: number[]): [number, number] {
     if (v > max) max = v;
   }
   return [min, max];
+}
+
+/** Nearest sampled station to a distance; stations are sorted by `s`. */
+function stationAtS(stations: TrackProfile["stations"], s: number) {
+  if (stations.length === 0) return null;
+  let lo = 0;
+  let hi = stations.length - 1;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (stations[mid].s < s) lo = mid + 1;
+    else hi = mid;
+  }
+  let best = stations[lo];
+  if (lo > 0 && Math.abs(stations[lo - 1].s - s) <= Math.abs(best.s - s)) {
+    best = stations[lo - 1];
+  }
+  return best;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -43,6 +62,7 @@ export function ProfilePanel() {
   const pushHistory = useProjectStore((s) => s.pushHistory);
   const patchPoint = useProjectStore((s) => s.patchPoint);
   const selectPoint = useProjectStore((s) => s.selectPoint);
+  const insertPoint = useProjectStore((s) => s.insertPoint);
   const requestTerrain = useProjectStore((s) => s.requestTerrain);
   const lineSettings = useProjectStore((s) => s.lineSettings);
   const updateLineSettings = useProjectStore((s) => s.updateLineSettings);
@@ -57,12 +77,50 @@ export function ProfilePanel() {
   const toggleBottomPanel = useUiStore((s) => s.toggleBottomPanel);
   const telemetryOpen = useUiStore((s) => s.telemetryOpen);
   const openTelemetry = useUiStore((s) => s.openTelemetry);
+  const setProfileHover = useUiStore((s) => s.setProfileHover);
   const [placementOpen, setPlacementOpen] = useState(false);
 
   const signature = useMemo(() => terrainSignature(points, closed), [points, closed]);
   const stale = terrainStatus === "ready" && terrainSig !== signature;
 
+  useEffect(() => () => setProfileHover(null), [setProfileHover]);
+
   const { profile } = analysis;
+
+  const focusMapAtS = (s: number) => {
+    const station = stationAtS(profile.stations, s);
+    if (station) {
+      getMap()?.easeTo({ center: [station.lon, station.lat], duration: 450 });
+    }
+  };
+
+  const handleSelectNode = (id: string) => {
+    selectPoint(id);
+    const index = points.findIndex((point) => point.id === id);
+    const stationS = index >= 0 ? profile.controlS[index] : undefined;
+    if (stationS !== undefined && Number.isFinite(stationS)) {
+      focusMapAtS(stationS);
+    }
+  };
+
+  const handleHoverS = (s: number | null) => {
+    const station = s === null ? null : stationAtS(profile.stations, s);
+    setProfileHover(station ? { lat: station.lat, lon: station.lon } : null);
+  };
+
+  const addProfileNode = (
+    s: number,
+    patch: { eleMode: "manual"; eleManual: number } | { bankingDeg: number },
+  ) => {
+    const station = stationAtS(profile.stations, s);
+    if (!station) return;
+    const id = insertPoint(station.lat, station.lon, patch);
+    if (id === null) {
+      showNotice("Не удалось добавить точку профиля");
+      return;
+    }
+    setProfileHover(null);
+  };
 
   const elevationValues = profile.stations.map((s) => s.ele);
   const [rawEMin, rawEMax] = extents(elevationValues);
@@ -247,9 +305,13 @@ export function ProfilePanel() {
             unit="м"
             digits={1}
             markS={closed ? startS : null}
-            onSelectNode={selectPoint}
+            onSelectNode={handleSelectNode}
             onNodeDragStart={pushHistory}
             onNodeDrag={(id, value) => patchPoint(id, { eleMode: "manual", eleManual: value })}
+            onAddNode={(s, value) =>
+              addProfileNode(s, { eleMode: "manual", eleManual: value })
+            }
+            onHoverS={handleHoverS}
           />
           <ProfileChart
             title="Бэнкинг"
@@ -262,9 +324,11 @@ export function ProfilePanel() {
             unit="°"
             digits={1}
             markS={closed ? startS : null}
-            onSelectNode={selectPoint}
+            onSelectNode={handleSelectNode}
             onNodeDragStart={pushHistory}
             onNodeDrag={(id, value) => patchPoint(id, { bankingDeg: value })}
+            onAddNode={(s, value) => addProfileNode(s, { bankingDeg: value })}
+            onHoverS={handleHoverS}
           />
           <ProfileChart
             title="Скорость"
@@ -285,6 +349,7 @@ export function ProfilePanel() {
             onSelectNode={() => undefined}
             onNodeDragStart={() => undefined}
             onNodeDrag={() => undefined}
+            onHoverS={handleHoverS}
           />
         </div>
       ) : (

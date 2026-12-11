@@ -135,7 +135,11 @@ interface ProjectStore {
   setPitLimiterStart: (distanceM: number | null) => void;
   updateLineSettings: (patch: Partial<RacingLineSettings>) => void;
   recalculateLine: () => void;
-  insertPoint: (lat: number, lon: number) => boolean;
+  insertPoint: (
+    lat: number,
+    lon: number,
+    patch?: Partial<Omit<TrackPoint, "id">>,
+  ) => string | null;
   movePoint: (id: string, lat: number, lon: number) => void;
   updatePoint: (id: string, patch: Partial<TrackPoint>) => void;
   patchPoint: (id: string, patch: Partial<TrackPoint>) => void;
@@ -639,19 +643,19 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       },
     })),
 
-  insertPoint: (lat, lon) => {
+  insertPoint: (lat, lon, patch) => {
     const state = get();
-    if (state.points.length < 2) return false;
+    if (state.points.length < 2) return null;
     const candidate = closestInsert(state.points, state.closed, { lat, lon });
-    if (!candidate) return false;
-    const point = createPoint(candidate.lat, candidate.lon);
+    if (!candidate) return null;
+    const point = { ...createPoint(candidate.lat, candidate.lon), ...patch };
     const points = [...state.points];
     points.splice(candidate.insertIndex, 0, point);
     set({
       ...withHistory(state, { points, selectedPointId: point.id }),
       tool: "select",
     });
-    return true;
+    return point.id;
   },
 
   movePoint: (id, lat, lon) => {

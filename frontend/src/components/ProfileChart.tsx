@@ -25,6 +25,10 @@ interface ProfileChartProps {
   onSelectNode: (id: string) => void;
   onNodeDragStart: () => void;
   onNodeDrag: (id: string, value: number) => void;
+  /** Click on empty plot space inserts a new control point at that distance/value. */
+  onAddNode?: (s: number, value: number) => void;
+  /** Reports the station under the cursor so the map can show a matching marker. */
+  onHoverS?: (s: number | null) => void;
 }
 
 const W = 1000;
@@ -52,6 +56,8 @@ export function ProfileChart({
   onSelectNode,
   onNodeDragStart,
   onNodeDrag,
+  onAddNode,
+  onHoverS,
 }: ProfileChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<{ id: string; moved: boolean } | null>(null);
@@ -83,6 +89,9 @@ export function ProfileChart({
 
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     const { px, py } = toLocal(event);
+    if (px < PAD.left || px > W - PAD.right || py < PAD.top || py > H - PAD.bottom) {
+      return;
+    }
     let best: ChartNode | null = null;
     let bestDx = 22;
     for (const node of nodes) {
@@ -92,9 +101,20 @@ export function ProfileChart({
         bestDx = dx;
       }
     }
-    if (!best) return;
+    if (!best) {
+      if (!onAddNode || lengthM <= 0) return;
+      // Do not create a zero-length segment when the click shares the x
+      // position of an existing node but lands away from its value.
+      const tooClose = nodes.some((node) => Math.abs(x(node.s) - px) < 14);
+      if (tooClose) return;
+      const s = clamp((px - PAD.left) / plotW, 0, 1) * lengthM;
+      onAddNode(s, valueAtY(py));
+      event.preventDefault();
+      return;
+    }
     dragRef.current = { id: best.id, moved: false };
     onSelectNode(best.id);
+    onHoverS?.(best.s);
     event.currentTarget.setPointerCapture(event.pointerId);
     event.preventDefault();
   };
@@ -109,7 +129,10 @@ export function ProfileChart({
       onNodeDrag(dragRef.current.id, valueAtY(py));
       return;
     }
-    if (lengthM <= 0 || stations.length === 0) return;
+    if (lengthM <= 0 || stations.length === 0) {
+      onHoverS?.(null);
+      return;
+    }
     const s = clamp((px - PAD.left) / plotW, 0, 1) * lengthM;
     let closest = stations[0];
     let bestDist = Math.abs(stations[0].s - s);
@@ -121,6 +144,7 @@ export function ProfileChart({
       }
     }
     setHover({ s: closest.s, value: closest.value });
+    onHoverS?.(closest.s);
   };
 
   const handlePointerUp = () => {
@@ -164,7 +188,10 @@ export function ProfileChart({
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           onPointerLeave={() => {
-            if (!dragRef.current) setHover(null);
+            if (!dragRef.current) {
+              setHover(null);
+              onHoverS?.(null);
+            }
           }}
         >
           {[0, 0.5, 1].map((t) => (

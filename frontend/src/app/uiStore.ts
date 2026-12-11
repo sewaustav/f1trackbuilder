@@ -35,6 +35,8 @@ interface UiStore {
   barrierDraft: LatLon[];
   /** Vertices of the trackside polygon being drawn. */
   tracksideDraft: LatLon[];
+  /** Track station highlighted from a profile chart hover. */
+  profileHover: LatLon | null;
   notice: string | null;
   setBaseLayer: (layer: BaseLayer) => void;
   toggleRacingLine: () => void;
@@ -58,6 +60,7 @@ interface UiStore {
   clearBarrierDraft: () => void;
   addTracksideDraftPoint: (point: LatLon) => void;
   clearTracksideDraft: () => void;
+  setProfileHover: (point: LatLon | null) => void;
   /** Hide both editor panels so the map is unobstructed while placing objects. */
   collapsePanels: () => void;
   showNotice: (message: string) => void;
@@ -160,6 +163,7 @@ export const useUiStore = create<UiStore>((set) => {
     tracksideKind: storedTracksideKind(persisted.tracksideKind),
     barrierDraft: [],
     tracksideDraft: [],
+    profileHover: null,
     notice: null,
     setBaseLayer: (baseLayer) => set({ baseLayer }),
     toggleRacingLine: () =>
@@ -200,6 +204,7 @@ export const useUiStore = create<UiStore>((set) => {
     addTracksideDraftPoint: (point) =>
       set((state) => ({ tracksideDraft: [...state.tracksideDraft, point] })),
     clearTracksideDraft: () => set({ tracksideDraft: [] }),
+    setProfileHover: (profileHover) => set({ profileHover }),
     collapsePanels: () => update({ rightPanelOpen: false, bottomPanelOpen: false }),
     showNotice: (notice) => {
       window.clearTimeout(noticeTimer);

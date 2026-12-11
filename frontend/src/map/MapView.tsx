@@ -54,6 +54,7 @@ const SEGMENT_SOURCE = "track-segments";
 const DRAFT_SOURCE = "draft-line";
 const POINTS_SOURCE = "track-points";
 const SELECTED_SOURCE = "selected-point";
+const PROFILE_HOVER_SOURCE = "profile-hover";
 const START_SOURCE = "start-line";
 const FINISH_SOURCE = "finish-line";
 const TIMING_MARKER_SOURCE = "timing-markers";
@@ -254,6 +255,7 @@ export function MapView() {
   const showBanking = useUiStore((s) => s.showBanking);
   const tracksideDraft = useUiStore((s) => s.tracksideDraft);
   const barrierDraft = useUiStore((s) => s.barrierDraft);
+  const profileHover = useUiStore((s) => s.profileHover);
 
   const analysis = useTrackAnalysis();
   const analysisRef = useRef(analysis);
@@ -351,6 +353,7 @@ export function MapView() {
       map.addSource(DRAFT_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(POINTS_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(SELECTED_SOURCE, { type: "geojson", data: emptyCollection() });
+      map.addSource(PROFILE_HOVER_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(START_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(FINISH_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(TIMING_MARKER_SOURCE, { type: "geojson", data: emptyCollection() });
@@ -964,6 +967,17 @@ export function MapView() {
           "circle-radius": 11,
           "circle-color": "rgba(255,255,255,0.12)",
           "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 2,
+        },
+      });
+      map.addLayer({
+        id: "profile-hover-point",
+        type: "circle",
+        source: PROFILE_HOVER_SOURCE,
+        paint: {
+          "circle-radius": 9,
+          "circle-color": "rgba(56,189,248,0.18)",
+          "circle-stroke-color": "#38bdf8",
           "circle-stroke-width": 2,
         },
       });
@@ -1693,6 +1707,28 @@ export function MapView() {
     };
     (map.getSource(SELECTED_SOURCE) as GeoJSONSource | undefined)?.setData(selected);
   }, [ready, sources, points, selectedPointId, closed, analysis]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const map = mapRef.current;
+    if (!map) return;
+    const hover: FeatureCollection<Point> = profileHover
+      ? {
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              properties: {},
+              geometry: {
+                type: "Point",
+                coordinates: [profileHover.lon, profileHover.lat],
+              },
+            },
+          ],
+        }
+      : (emptyCollection() as FeatureCollection<Point>);
+    (map.getSource(PROFILE_HOVER_SOURCE) as GeoJSONSource | undefined)?.setData(hover);
+  }, [ready, profileHover]);
 
   // Rubber-band and section preview must disappear as soon as drawing ends.
   useEffect(() => {
