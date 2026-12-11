@@ -1,9 +1,18 @@
 import type { TrackAnalysis } from "./analyze";
+import {
+  MAX_REALISTIC_BANKING_DEG,
+  MAX_REALISTIC_GRADE_PCT,
+} from "./validation";
 import type {
   PitLane,
   TrackPoint,
   TrackStructure,
 } from "../model/types";
+
+export const FIA_GRADE_WARN_PCT = 10;
+export const FIA_BANKING_WARN_DEG = 15;
+export const FIA_ELEVATION_WARN_M = 100;
+export const FIA_ELEVATION_FAIL_M = 200;
 
 /** FIA circuit grades. Kept as a string union so it can be extended later. */
 export type FiaGrade = "1" | "2" | "3" | "T1" | "T2";
@@ -75,6 +84,43 @@ export function runHomologation(
     title: "Минимальная ширина",
     status: widthM >= 12 ? "pass" : widthM >= 10 ? "warn" : "fail",
     detail: `${widthM.toFixed(1)} м (ориентир Grade 1 — от 12 м)`,
+  });
+
+  const elevationRangeM = analysis.profile.maxEle - analysis.profile.minEle;
+  checks.push({
+    id: "elevation-range",
+    title: "Перепад высот",
+    status:
+      elevationRangeM > FIA_ELEVATION_FAIL_M
+        ? "fail"
+        : elevationRangeM > FIA_ELEVATION_WARN_M
+          ? "warn"
+          : "pass",
+    detail: `${Math.round(elevationRangeM)} м за круг (комфортно до ${FIA_ELEVATION_WARN_M} м, предел ${FIA_ELEVATION_FAIL_M} м)`,
+  });
+
+  checks.push({
+    id: "grade",
+    title: "Продольный уклон",
+    status:
+      analysis.profile.maxGradePct > MAX_REALISTIC_GRADE_PCT
+        ? "fail"
+        : analysis.profile.maxGradePct > FIA_GRADE_WARN_PCT
+          ? "warn"
+          : "pass",
+    detail: `${analysis.profile.maxGradePct.toFixed(1)}% (комфортно до ${FIA_GRADE_WARN_PCT}%, предел ${MAX_REALISTIC_GRADE_PCT}%)`,
+  });
+
+  checks.push({
+    id: "banking",
+    title: "Бэнкинг",
+    status:
+      analysis.profile.maxBankingDeg > MAX_REALISTIC_BANKING_DEG
+        ? "fail"
+        : analysis.profile.maxBankingDeg > FIA_BANKING_WARN_DEG
+          ? "warn"
+          : "pass",
+    detail: `${analysis.profile.maxBankingDeg.toFixed(1)}° (комфортно до ${FIA_BANKING_WARN_DEG}°, предел ${MAX_REALISTIC_BANKING_DEG}°)`,
   });
 
   checks.push({
