@@ -817,7 +817,7 @@ export function PropertiesPanel() {
           <div className="panel-body">
             {analysis.warnings.length === 0 ? (
               <p className="panel-hint">
-                Критических пересечений без моста или тоннеля не найдено.
+                Предупреждений по геометрии, уклону, бэнкингу и пересечениям не найдено.
               </p>
             ) : listsCollapsed ? (
               <p className="panel-hint">Предупреждений: {analysis.warnings.length}</p>

@@ -16,6 +16,7 @@ import { buildKerbLimits, combineSideLimits } from "./kerbs";
 import { buildRunoffLimits } from "./runoffs";
 import { computeRacingLine, type RacingPoint } from "./racing";
 import {
+  validateProfile,
   validateTrack,
   type TrackCrossing,
   type TrackWarning,
@@ -463,6 +464,7 @@ export function analyzeTrack(
     closed,
     structures,
   );
+  warnings.push(...validateProfile(profile));
 
   return {
     profile,
