@@ -130,7 +130,7 @@ export function downforceAccel(speed: number, car: CarParams): number {
 }
 
 /** Power-limited longitudinal acceleration at a given speed (m/s²). */
-function powerAccel(speed: number, car: CarParams): number {
+export function powerAccel(speed: number, car: CarParams): number {
   const power = Math.max(0, num(car.powerKw, 750)) * 1000;
   if (power <= 0) return 0;
   if (speed < 0.5) return Infinity;
@@ -141,13 +141,13 @@ function powerAccel(speed: number, car: CarParams): number {
  * Aerodynamic drag deceleration from the drag coefficient. Top speed is now
  * emergent from power vs. drag; `vmaxKph` only acts as a hard safety cap.
  */
-function dragDecel(speed: number, car: CarParams): number {
+export function dragDecel(speed: number, car: CarParams): number {
   const cdA = Math.max(0, num(car.drag, DEFAULT_CAR.drag));
   return (0.5 * AIR_DENSITY * cdA * speed * speed) / safeMass(car);
 }
 
 /** Net longitudinal acceleration available from the engine at a given speed. */
-function driveAccel(speed: number, car: CarParams): number {
+export function driveAccel(speed: number, car: CarParams): number {
   const traction =
     Math.max(0, num(car.accel, DEFAULT_CAR.accel)) +
     TRACTION_DOWNFORCE_GAIN * downforceAccel(speed, car);
@@ -159,7 +159,7 @@ function driveAccel(speed: number, car: CarParams): number {
 }
 
 /** Braking deceleration: mechanical grip plus downforce-enhanced tyres and drag. */
-function brakeDecel(speed: number, car: CarParams): number {
+export function brakeDecel(speed: number, car: CarParams): number {
   return (
     Math.max(0, num(car.brake, DEFAULT_CAR.brake)) +
     BRAKE_DOWNFORCE_GAIN * downforceAccel(speed, car) +
@@ -182,7 +182,7 @@ export function lateralAccelForBanking(bankingDeg: number, mu: number): number {
  * The closed-form solution avoids iterating and correctly makes fast corners
  * effectively aero-limited instead of tyre-limited.
  */
-function cornerSpeed(
+export function cornerSpeed(
   curvature: number,
   bankingDeg: number,
   car: CarParams,
