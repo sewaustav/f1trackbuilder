@@ -685,20 +685,51 @@ export function MapView() {
         id: "structures-outline",
         type: "line",
         source: STRUCTURE_SOURCE,
+        filter: ["==", ["get", "kind"], "bridge"],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-          "line-color": [
+          "line-color": "#7dd3fc",
+          "line-width": 2,
+          "line-dasharray": [4, 1.6],
+          "line-opacity": 0.95,
+        },
+      });
+      map.addLayer({
+        id: "structures-outline-tunnel",
+        type: "line",
+        source: STRUCTURE_SOURCE,
+        filter: ["==", ["get", "kind"], "tunnel"],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#f59e0b",
+          "line-width": 2,
+          "line-dasharray": [1.4, 1.8],
+          "line-opacity": 0.95,
+        },
+      });
+      map.addLayer({
+        id: "structures-labels",
+        type: "symbol",
+        source: STRUCTURE_SOURCE,
+        layout: {
+          "text-field": ["get", "label"],
+          "text-font": ["Open Sans Semibold"],
+          "text-size": 10,
+          "text-allow-overlap": false,
+          "text-padding": 2,
+        },
+        paint: {
+          "text-color": [
             "match",
             ["get", "kind"],
             "bridge",
-            "#7dd3fc",
+            "#bae6fd",
             "tunnel",
-            "#f59e0b",
-            "#7dd3fc",
+            "#fcd34d",
+            "#ffffff",
           ],
-          "line-width": 2,
-          "line-dasharray": [2, 1.4],
-          "line-opacity": 0.95,
+          "text-halo-color": "rgba(11,13,16,0.92)",
+          "text-halo-width": 2,
         },
       });
       map.addLayer({

@@ -683,6 +683,8 @@ export function buildRunoffs(
 export interface StructureShapeProperties {
   id: string;
   kind: TrackStructureKind;
+  clearanceM: number;
+  label: string;
 }
 
 /** Bridge / tunnel ribbons covering the marked part of the track surface. */
@@ -708,9 +710,17 @@ export function buildStructures(
     }
     const ring: [number, number][] = [...right, ...left.reverse()];
     ring.push(ring[0]);
+    const clearanceM = Number.isFinite(structure.clearanceM)
+      ? Math.max(0, structure.clearanceM)
+      : 0;
     features.push({
       type: "Feature",
-      properties: { id: structure.id, kind: structure.kind },
+      properties: {
+        id: structure.id,
+        kind: structure.kind,
+        clearanceM,
+        label: `${structure.kind === "bridge" ? "Мост" : "Тоннель"} · ${Math.round(clearanceM)} м`,
+      },
       geometry: { type: "Polygon", coordinates: [ring] },
     });
   }

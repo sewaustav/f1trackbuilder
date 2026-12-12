@@ -1070,6 +1070,28 @@ select {
   border-radius: 2px;
 }
 
+.structure-swatch.bridge {
+  background: #38bdf8;
+  border-color: #7dd3fc;
+}
+
+.structure-swatch.tunnel {
+  background: #0f172a;
+  border-color: #f59e0b;
+}
+
+.structure-row-invalid {
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+.structure-warning {
+  color: var(--amber);
+}
+
+.structure-stats {
+  margin-bottom: 2px;
+}
+
 .kerb-side {
   flex: 1;
   color: var(--muted);
