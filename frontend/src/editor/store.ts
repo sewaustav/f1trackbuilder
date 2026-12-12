@@ -16,11 +16,13 @@ import {
   type PointType,
   type RacingLineSettings,
   type RunOffSection,
+  type SegmentSelection,
   type TerrainSample,
   type TerrainStatus,
   type Tool,
   type TrackPoint,
   type TrackProject,
+  type TrackSegment,
   type TrackStructure,
   type TracksideObject,
   type TracksideObjectDraft,
@@ -38,6 +40,7 @@ interface Snapshot {
   kerbs: KerbSection[];
   runoffs: RunOffSection[];
   structures: TrackStructure[];
+  segments: TrackSegment[];
   barriers: Barrier[];
   trackside: TracksideObject[];
   corners: CornerMarker[];
@@ -54,6 +57,7 @@ interface ProjectStore {
   kerbs: KerbSection[];
   runoffs: RunOffSection[];
   structures: TrackStructure[];
+  segments: TrackSegment[];
   barriers: Barrier[];
   trackside: TracksideObject[];
   corners: CornerMarker[];
@@ -62,6 +66,7 @@ interface ProjectStore {
   selectedKerbId: string | null;
   selectedRunoffId: string | null;
   selectedStructureId: string | null;
+  selectedSegment: SegmentSelection | null;
   selectedBarrierId: string | null;
   selectedTracksideObjectId: string | null;
   selectedCornerId: string | null;
@@ -116,6 +121,13 @@ interface ProjectStore {
   updateStructure: (id: string, patch: Partial<Omit<TrackStructure, "id">>) => void;
   deleteStructure: (id: string) => void;
   selectStructure: (id: string | null) => void;
+  selectSegment: (selection: SegmentSelection | null) => void;
+  updateSegment: (
+    fromId: string,
+    toId: string,
+    patch: Partial<Omit<TrackSegment, "fromId" | "toId">>,
+  ) => void;
+  clearSegment: (fromId: string, toId: string) => void;
   addBarrier: (barrier: Omit<Barrier, "id">) => string;
   updateBarrier: (id: string, patch: Partial<Omit<Barrier, "id">>) => void;
   deleteBarrier: (id: string) => void;
@@ -135,7 +147,11 @@ interface ProjectStore {
   setPitLimiterStart: (distanceM: number | null) => void;
   updateLineSettings: (patch: Partial<RacingLineSettings>) => void;
   recalculateLine: () => void;
-  insertPoint: (lat: number, lon: number) => boolean;
+  insertPoint: (
+    lat: number,
+    lon: number,
+    patch?: Partial<Omit<TrackPoint, "id">>,
+  ) => string | null;
   movePoint: (id: string, lat: number, lon: number) => void;
   updatePoint: (id: string, patch: Partial<TrackPoint>) => void;
   patchPoint: (id: string, patch: Partial<TrackPoint>) => void;
@@ -186,6 +202,7 @@ function snapshot(
     | "kerbs"
     | "runoffs"
     | "structures"
+    | "segments"
     | "barriers"
     | "trackside"
     | "corners"
@@ -200,6 +217,7 @@ function snapshot(
     kerbs: state.kerbs.map((k) => ({ ...k })),
     runoffs: state.runoffs.map((r) => ({ ...r })),
     structures: state.structures.map((s) => ({ ...s })),
+    segments: state.segments.map((s) => ({ ...s })),
     barriers: state.barriers.map((b) => ({ ...b })),
     trackside: state.trackside.map((o) => ({ ...o })),
     corners: state.corners.map((c) => ({ ...c })),
@@ -223,6 +241,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   kerbs: [],
   runoffs: [],
   structures: [],
+  segments: [],
   barriers: [],
   trackside: [],
   corners: [],
@@ -231,6 +250,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   selectedKerbId: null,
   selectedRunoffId: null,
   selectedStructureId: null,
+  selectedSegment: null,
   selectedBarrierId: null,
   selectedTracksideObjectId: null,
   selectedCornerId: null,
@@ -373,7 +393,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     );
   },
 
-  selectKerb: (selectedKerbId) => set({ selectedKerbId }),
+  selectKerb: (selectedKerbId) => set({ selectedKerbId, selectedSegment: null }),
 
   addRunoff: (runoff) => {
     const state = get();
@@ -422,7 +442,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     );
   },
 
-  selectRunoff: (selectedRunoffId) => set({ selectedRunoffId }),
+  selectRunoff: (selectedRunoffId) => set({ selectedRunoffId, selectedSegment: null }),
 
   addStructure: (structure) => {
     const state = get();
@@ -458,7 +478,76 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     );
   },
 
-  selectStructure: (selectedStructureId) => set({ selectedStructureId }),
+  selectStructure: (selectedStructureId) => set({ selectedStructureId, selectedSegment: null }),
+
+  selectSegment: (selectedSegment) =>
+    set({
+      selectedSegment,
+      selectedPointId: null,
+      selectedKerbId: null,
+      selectedRunoffId: null,
+      selectedStructureId: null,
+      selectedBarrierId: null,
+      selectedTracksideObjectId: null,
+      selectedCornerId: null,
+    }),
+
+  updateSegment: (fromId, toId, patch) => {
+    const state = get();
+    const existing = state.segments.find(
+      (segment) => segment.fromId === fromId && segment.toId === toId,
+    );
+    const merged: TrackSegment = {
+      ...(existing ?? { fromId, toId }),
+      ...patch,
+    };
+    const hasOverride =
+      (typeof merged.widthM === "number" && Number.isFinite(merged.widthM)) ||
+      (typeof merged.eleOverride === "number" &&
+        Number.isFinite(merged.eleOverride)) ||
+      (typeof merged.bankingOverrideDeg === "number" &&
+        Number.isFinite(merged.bankingOverrideDeg)) ||
+      merged.surface !== undefined;
+    const segments = existing
+      ? state.segments.map((segment) =>
+          segment.fromId === fromId && segment.toId === toId ? merged : segment,
+        )
+      : [...state.segments, merged];
+    set(
+      withHistory(state, {
+        segments: hasOverride
+          ? segments
+          : segments.filter(
+              (segment) =>
+                segment.fromId !== fromId || segment.toId !== toId,
+            ),
+        selectedSegment: hasOverride ? { fromId, toId } : null,
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  clearSegment: (fromId, toId) => {
+    const state = get();
+    if (
+      !state.segments.some(
+        (segment) => segment.fromId === fromId && segment.toId === toId,
+      )
+    ) {
+      return;
+    }
+    set(
+      withHistory(state, {
+        segments: state.segments.filter(
+          (segment) => segment.fromId !== fromId || segment.toId !== toId,
+        ),
+        selectedSegment:
+          state.selectedSegment?.fromId === fromId &&
+          state.selectedSegment?.toId === toId
+            ? null
+            : state.selectedSegment,
+      }) as Partial<ProjectStore>,
+    );
+  },
 
   addBarrier: (barrier) => {
     const state = get();
@@ -491,7 +580,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     );
   },
 
-  selectBarrier: (selectedBarrierId) => set({ selectedBarrierId }),
+  selectBarrier: (selectedBarrierId) => set({ selectedBarrierId, selectedSegment: null }),
 
   addTracksideObject: (object) => {
     const state = get();
@@ -527,7 +616,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     );
   },
 
-  selectTracksideObject: (selectedTracksideObjectId) => set({ selectedTracksideObjectId }),
+  selectTracksideObject: (selectedTracksideObjectId) =>
+    set({ selectedTracksideObjectId, selectedSegment: null }),
 
   addCorner: (corner) => {
     const state = get();
@@ -563,7 +653,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     );
   },
 
-  selectCorner: (selectedCornerId) => set({ selectedCornerId }),
+  selectCorner: (selectedCornerId) => set({ selectedCornerId, selectedSegment: null }),
 
   addPitPoint: (lat, lon) => {
     const state = get();
@@ -639,19 +729,45 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       },
     })),
 
-  insertPoint: (lat, lon) => {
+  insertPoint: (lat, lon, patch) => {
     const state = get();
-    if (state.points.length < 2) return false;
+    if (state.points.length < 2) return null;
     const candidate = closestInsert(state.points, state.closed, { lat, lon });
-    if (!candidate) return false;
-    const point = createPoint(candidate.lat, candidate.lon);
+    if (!candidate) return null;
+    const point = { ...createPoint(candidate.lat, candidate.lon), ...patch };
     const points = [...state.points];
     points.splice(candidate.insertIndex, 0, point);
+
+    // Split an existing segment override when the new control point falls
+    // inside it, so the edited width/banking/elevation survives insertion.
+    const splitsEdge =
+      candidate.insertIndex > 0 &&
+      (state.closed || candidate.insertIndex < state.points.length);
+    const prevIndex =
+      candidate.insertIndex === 0
+        ? state.points.length - 1
+        : candidate.insertIndex - 1;
+    const nextIndex = candidate.insertIndex % state.points.length;
+    const prevId = state.points[prevIndex]?.id;
+    const nextId = state.points[nextIndex]?.id;
+    const segments =
+      splitsEdge && prevId && nextId
+        ? state.segments.flatMap((segment) => {
+            if (segment.fromId !== prevId || segment.toId !== nextId) {
+              return [segment];
+            }
+            return [
+              { ...segment, toId: point.id },
+              { ...segment, fromId: point.id },
+            ];
+          })
+        : state.segments;
+
     set({
-      ...withHistory(state, { points, selectedPointId: point.id }),
+      ...withHistory(state, { points, segments, selectedPointId: point.id }),
       tool: "select",
     });
-    return true;
+    return point.id;
   },
 
   movePoint: (id, lat, lon) => {
@@ -682,13 +798,21 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     set({
       ...withHistory(state, {
         points: state.points.filter((p) => p.id !== id),
+        segments: state.segments.filter(
+          (segment) => segment.fromId !== id && segment.toId !== id,
+        ),
         selectedPointId: state.selectedPointId === id ? null : state.selectedPointId,
+        selectedSegment:
+          state.selectedSegment?.fromId === id ||
+          state.selectedSegment?.toId === id
+            ? null
+            : state.selectedSegment,
       }),
       closed: state.closed && state.points.length - 1 >= 3 ? state.closed : false,
     });
   },
 
-  selectPoint: (id) => set({ selectedPointId: id }),
+  selectPoint: (id) => set({ selectedPointId: id, selectedSegment: null }),
 
   pushHistory: () => {
     const state = get();
@@ -710,6 +834,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       kerbs: prev.kerbs,
       runoffs: prev.runoffs,
       structures: prev.structures,
+      segments: prev.segments,
       barriers: prev.barriers,
       trackside: prev.trackside,
       corners: prev.corners,
@@ -717,6 +842,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       selectedKerbId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
+      selectedSegment: null,
       selectedBarrierId: null,
       selectedTracksideObjectId: null,
       selectedCornerId: null,
@@ -738,6 +864,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       kerbs: next.kerbs,
       runoffs: next.runoffs,
       structures: next.structures,
+      segments: next.segments,
       barriers: next.barriers,
       trackside: next.trackside,
       corners: next.corners,
@@ -745,6 +872,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       selectedKerbId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
+      selectedSegment: null,
       selectedBarrierId: null,
       selectedTracksideObjectId: null,
       selectedCornerId: null,
@@ -763,6 +891,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       kerbs: [],
       runoffs: [],
       structures: [],
+      segments: [],
       barriers: [],
       trackside: [],
       corners: [],
@@ -771,6 +900,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       selectedKerbId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
+      selectedSegment: null,
       selectedBarrierId: null,
       selectedTracksideObjectId: null,
       selectedCornerId: null,
@@ -815,6 +945,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       structures: (project.structures ?? []).map((structure) => ({
         ...structure,
       })),
+      segments: (project.segments ?? []).map((segment) => ({ ...segment })),
       barriers: (project.barriers ?? []).map((barrier) => ({ ...barrier })),
       trackside: (project.trackside ?? []).map((object) => ({ ...object })),
       corners: (project.corners ?? []).map((corner) => ({ ...corner })),
@@ -824,6 +955,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       selectedKerbId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
+      selectedSegment: null,
       selectedBarrierId: null,
       selectedTracksideObjectId: null,
       selectedCornerId: null,
@@ -852,6 +984,7 @@ export function selectTrackProject(state: ProjectStore): TrackProject {
     kerbs: state.kerbs,
     runoffs: state.runoffs,
     structures: state.structures,
+    segments: state.segments,
     barriers: state.barriers,
     trackside: state.trackside,
     // The cloud validator rejects empty numbers, while the UI treats an empty

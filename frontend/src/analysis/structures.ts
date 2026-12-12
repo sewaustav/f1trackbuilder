@@ -31,6 +31,13 @@ export function structureSpan(
   length: number,
   closed: boolean,
 ): StructureSpan | null {
+  if (
+    !Number.isFinite(structure.startS) ||
+    !Number.isFinite(structure.endS) ||
+    !Number.isFinite(length)
+  ) {
+    return null;
+  }
   const spanM = forwardDistance(
     structure.startS,
     structure.endS,
@@ -61,7 +68,10 @@ export function structureDeltaAt(
     const fromEnd = span.spanM - fromStart;
     const factor = smoothstep(Math.min(fromStart, fromEnd) / span.rampM);
     const sign = structure.kind === "bridge" ? 1 : -1;
-    delta += sign * structure.clearanceM * factor;
+    const clearance = Number.isFinite(structure.clearanceM)
+      ? Math.max(0, structure.clearanceM)
+      : 0;
+    delta += sign * clearance * factor;
   }
   return delta;
 }

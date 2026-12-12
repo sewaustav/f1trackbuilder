@@ -1,3 +1,4 @@
+import { useAnalysisStore } from "../analysis/analysisStore";
 import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
 import { useProjectStore } from "../editor/store";
 import type { Tool } from "../model/types";
@@ -53,6 +54,7 @@ export function StatusBar() {
   const pitPoints = useProjectStore((s) => s.pitLane.points);
   const tool = useProjectStore((s) => s.tool);
   const analysis = useTrackAnalysis();
+  const computing = useAnalysisStore((s) => s.status === "computing");
   const cornerCount =
     corners.length > 0 ? corners.length : analysis.corners.length;
 
@@ -81,6 +83,7 @@ export function StatusBar() {
         {structures.length > 0 ? <span>сооружения {structures.length}</span> : null}
         {cornerCount > 0 ? <span>повороты {cornerCount}</span> : null}
         {pitPoints.length > 0 ? <span>пит {pitPoints.length} т.</span> : null}
+        {computing ? <span className="status-computing">анализ…</span> : null}
         {closed && startS !== null ? (
           <span>
             старт <b>{Math.round(startS)} м</b>

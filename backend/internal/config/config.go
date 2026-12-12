@@ -14,9 +14,19 @@ type Config struct {
 	BackendPort     string
 	DatabaseURL     string
 	CORSOrigins     []string
+	TrustedProxies  []string
 	Elevation       Elevation
 	Auth            Auth
+	RateLimit       RateLimit
 	ShutdownTimeout time.Duration
+}
+
+// RateLimit controls the per-IP request budget. A zero limit disables that
+// bucket; Enabled=false disables both buckets.
+type RateLimit struct {
+	Enabled            bool
+	AuthPerMinute      int
+	ElevationPerMinute int
 }
 
 type Auth struct {
@@ -59,7 +69,13 @@ func Load() (Config, error) {
 		BackendPort:     env("BACKEND_PORT", "8080"),
 		DatabaseURL:     databaseURL(),
 		CORSOrigins:     corsOrigins,
+		TrustedProxies:  splitCSV(env("TRUSTED_PROXIES", "")),
 		ShutdownTimeout: 10 * time.Second,
+		RateLimit: RateLimit{
+			Enabled:            envBool("RATE_LIMIT_ENABLED", true),
+			AuthPerMinute:      nonNegativeInt("RATE_LIMIT_AUTH_PER_MINUTE", 20),
+			ElevationPerMinute: nonNegativeInt("RATE_LIMIT_ELEVATION_PER_MINUTE", 120),
+		},
 		Elevation: Elevation{
 			Provider:     env("ELEVATION_PROVIDER", "terrarium"),
 			TileURL:      env("ELEVATION_TILE_URL", "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"),
@@ -132,6 +148,16 @@ func envBool(key string, def bool) bool {
 		return def
 	}
 	return parsed
+}
+
+// nonNegativeInt reads an integer env var and clamps invalid negatives to 0.
+// Zero is meaningful for rate limits (disable that bucket).
+func nonNegativeInt(key string, def int) int {
+	v := envInt(key, def)
+	if v < 0 {
+		return 0
+	}
+	return v
 }
 
 // refreshTTL accepts the new AUTH_REFRESH_TTL_HOURS name and falls back to the

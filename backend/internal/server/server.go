@@ -46,9 +46,16 @@ func New(cfg config.Config, repo repository.Store) *Server {
 	elevationService := elevsvc.New(elevationProvider, cfg.Elevation.MaxBatchSize)
 
 	handler := httpapi.New(authService, projectService, elevationService, httpapi.Options{
-		FrontendURL:   cfg.Auth.OAuth.FrontendURL,
-		SecureCookies: cfg.AppEnv == "production",
-		HealthCheck:   repo.Ping,
+		FrontendURL:    cfg.Auth.OAuth.FrontendURL,
+		SecureCookies:  cfg.AppEnv == "production",
+		HealthCheck:    repo.Ping,
+		TrustedProxies: cfg.TrustedProxies,
+		RateLimit: httpapi.RateLimitOptions{
+			Configured:         true,
+			Disabled:           !cfg.RateLimit.Enabled,
+			AuthPerMinute:      cfg.RateLimit.AuthPerMinute,
+			ElevationPerMinute: cfg.RateLimit.ElevationPerMinute,
+		},
 	})
 
 	return &Server{

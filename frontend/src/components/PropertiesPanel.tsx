@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
+import { structureSpan } from "../analysis/structures";
 import { runHomologation } from "../analysis/homologation";
 import { useUiStore } from "../app/uiStore";
 import { ProjectControls } from "./ProjectControls";
@@ -40,10 +41,12 @@ export function PropertiesPanel() {
   const kerbs = useProjectStore((s) => s.kerbs);
   const runoffs = useProjectStore((s) => s.runoffs);
   const structures = useProjectStore((s) => s.structures);
+  const segments = useProjectStore((s) => s.segments);
   const pitLane = useProjectStore((s) => s.pitLane);
   const selectedKerbId = useProjectStore((s) => s.selectedKerbId);
   const selectedRunoffId = useProjectStore((s) => s.selectedRunoffId);
   const selectedStructureId = useProjectStore((s) => s.selectedStructureId);
+  const selectedSegment = useProjectStore((s) => s.selectedSegment);
   const car = useProjectStore((s) => s.car);
   const updatePoint = useProjectStore((s) => s.updatePoint);
   const updateCar = useProjectStore((s) => s.updateCar);
@@ -60,6 +63,9 @@ export function PropertiesPanel() {
   const updateStructure = useProjectStore((s) => s.updateStructure);
   const deleteStructure = useProjectStore((s) => s.deleteStructure);
   const selectStructure = useProjectStore((s) => s.selectStructure);
+  const updateSegment = useProjectStore((s) => s.updateSegment);
+  const clearSegment = useProjectStore((s) => s.clearSegment);
+  const selectSegment = useProjectStore((s) => s.selectSegment);
   const updatePitLane = useProjectStore((s) => s.updatePitLane);
   const setPitLimiterStart = useProjectStore((s) => s.setPitLimiterStart);
   const removeLastPitPoint = useProjectStore((s) => s.removeLastPitPoint);
@@ -75,9 +81,24 @@ export function PropertiesPanel() {
   const analysis = useTrackAnalysis();
 
   const index = point ? points.findIndex((p) => p.id === point.id) + 1 : 0;
+  const segmentFromIndex = selectedSegment
+    ? points.findIndex((p) => p.id === selectedSegment.fromId)
+    : -1;
+  const segmentToIndex = selectedSegment
+    ? points.findIndex((p) => p.id === selectedSegment.toId)
+    : -1;
+  const activeSegment = selectedSegment
+    ? segments.find(
+        (segment) =>
+          segment.fromId === selectedSegment.fromId &&
+          segment.toId === selectedSegment.toId,
+      )
+    : undefined;
   const terrainEle = point ? analysis.profile.controlTerrain[index - 1] : undefined;
   const effectiveEle = point ? analysis.profile.controlEle[index - 1] : undefined;
   const pitLength = pitLaneLengthM(pitLane);
+  const bridgeCount = structures.filter((structure) => structure.kind === "bridge").length;
+  const tunnelCount = structures.length - bridgeCount;
   const homologation = runHomologation(
     { closed, points, structures, pitLane },
     analysis,
@@ -298,6 +319,74 @@ export function PropertiesPanel() {
           </div>
         )}
       </section>
+
+      {selectedSegment && segmentFromIndex >= 0 && segmentToIndex >= 0 ? (
+        <section className="panel-section">
+          <h2 className="panel-title">
+            Участок {segmentFromIndex + 1}–{segmentToIndex + 1}
+          </h2>
+          <div className="panel-body">
+            <p className="panel-hint">
+              Переопределения действуют только на выбранный участок. Пустое
+              поле означает значение из контрольных точек.
+            </p>
+            <NumberField
+              label="Ширина участка"
+              value={activeSegment?.widthM ?? null}
+              min={3}
+              max={60}
+              step={0.5}
+              suffix="м"
+              onChange={(widthM) =>
+                updateSegment(selectedSegment.fromId, selectedSegment.toId, {
+                  widthM,
+                })
+              }
+            />
+            <NumberField
+              label="Бэнкинг участка"
+              value={activeSegment?.bankingOverrideDeg ?? null}
+              min={-30}
+              max={45}
+              step={0.5}
+              suffix="°"
+              onChange={(bankingOverrideDeg) =>
+                updateSegment(selectedSegment.fromId, selectedSegment.toId, {
+                  bankingOverrideDeg,
+                })
+              }
+            />
+            <NumberField
+              label="Высота участка"
+              value={activeSegment?.eleOverride ?? null}
+              step={0.5}
+              suffix="м"
+              onChange={(eleOverride) =>
+                updateSegment(selectedSegment.fromId, selectedSegment.toId, {
+                  eleOverride,
+                })
+              }
+            />
+            <div className="panel-compact-row">
+              <button
+                type="button"
+                className="ghost-button small"
+                onClick={() => clearSegment(selectedSegment.fromId, selectedSegment.toId)}
+                disabled={!activeSegment}
+              >
+                Сбросить участок
+              </button>
+              <button
+                type="button"
+                className="ghost-button small"
+                onClick={() => selectSegment(null)}
+              >
+                Закрыть
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       {closed ? (
         <section className="panel-section">
@@ -631,114 +720,138 @@ export function PropertiesPanel() {
               трасса пересекает саму себя, пересечение должно быть закрыто
               сооружением — иначе появится предупреждение.
             </p>
+            {structures.length > 0 ? (
+              <p className="panel-hint structure-stats">
+                Мостов: {bridgeCount} · тоннелей: {tunnelCount}
+              </p>
+            ) : null}
             {structures.length === 0 ? (
               <p className="corner-empty">Мостов и тоннелей пока нет.</p>
             ) : listsCollapsed ? (
               <p className="panel-hint">Список свёрнут · {structures.length}</p>
             ) : (
               <div className="kerb-list">
-                {structures.map((structure, i) => (
-                  <div
-                    key={structure.id}
-                    className={`kerb-row${selectedStructureId === structure.id ? " selected" : ""}`}
-                    onClick={() =>
-                      focusStructure(structure.id, structure.startS, structure.endS)
-                    }
-                    title="Перейти к сооружению"
-                  >
-                    <div className="kerb-row-top">
-                      <span
-                        className="kerb-swatch"
-                        style={{
-                          background:
-                            structure.kind === "bridge" ? "#38bdf8" : "#0f172a",
-                        }}
-                      />
-                      <b>
-                        {structure.kind === "bridge" ? "Мост" : "Тоннель"} {i + 1}
-                      </b>
-                      <span className="kerb-side">
-                        {structure.clearanceM.toFixed(0)} м
-                      </span>
-                      <button
-                        type="button"
-                        className="kerb-delete"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteStructure(structure.id);
-                        }}
-                        title="Удалить сооружение"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                    <div className="kerb-row-meta">
-                      {Math.round(structure.startS)}–{Math.round(structure.endS)} м
-                      {structure.endS < structure.startS ? " · через финиш" : ""} ·{" "}
-                      {structure.kind === "bridge" ? "над землёй" : "под землёй"}
-                    </div>
+                {structures.map((structure, i) => {
+                  const span = structureSpan(
+                    structure,
+                    analysis.profile.lengthM,
+                    closed,
+                  );
+                  const wraps = closed && structure.endS < structure.startS;
+                  return (
                     <div
-                      className="kerb-row-controls"
-                      onClick={(e) => e.stopPropagation()}
+                      key={structure.id}
+                      className={`kerb-row structure-row${selectedStructureId === structure.id ? " selected" : ""}${span ? "" : " structure-row-invalid"}`}
+                      onClick={() =>
+                        focusStructure(structure.id, structure.startS, structure.endS)
+                      }
+                      title="Перейти к сооружению"
                     >
-                      <select
-                        value={structure.kind}
-                        onChange={(e) => {
-                          const kind = e.target.value as TrackStructureKind;
-                          updateStructure(structure.id, {
-                            kind,
-                            clearanceM:
-                              structure.clearanceM ||
-                              DEFAULT_STRUCTURE_CLEARANCE[kind],
-                          });
-                        }}
-                        title="Мост или тоннель"
+                      <div className="kerb-row-top">
+                        <span
+                          className={`kerb-swatch structure-swatch ${structure.kind}`}
+                        />
+                        <b>
+                          {structure.kind === "bridge" ? "Мост" : "Тоннель"} {i + 1}
+                        </b>
+                        <span className="kerb-side">
+                          {structure.clearanceM.toFixed(0)} м
+                        </span>
+                        <button
+                          type="button"
+                          className="kerb-delete"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteStructure(structure.id);
+                          }}
+                          title="Удалить сооружение"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div className="kerb-row-meta">
+                        {span ? (
+                          <>
+                            {Math.round(span.spanM)} м ·{" "}
+                            {Math.round(structure.startS)}–
+                            {Math.round(structure.endS)} м
+                            {wraps ? " · через финиш" : ""} ·{" "}
+                            {structure.kind === "bridge"
+                              ? "над землёй"
+                              : "под землёй"}
+                          </>
+                        ) : (
+                          <span className="structure-warning">
+                            Участок не отрисуется: конец должен быть позже
+                            начала
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="kerb-row-controls"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        {STRUCTURE_KINDS.map((t) => (
-                          <option key={t.value} value={t.value}>
-                            {t.label}
-                          </option>
-                        ))}
-                      </select>
-                      <NumberField
-                        label="Просвет"
-                        value={structure.clearanceM}
-                        min={0}
-                        max={60}
-                        step={0.5}
-                        suffix="м"
-                        onChange={(clearanceM) =>
-                          updateStructure(structure.id, { clearanceM })
-                        }
-                      />
+                        <select
+                          value={structure.kind}
+                          onChange={(e) => {
+                            const kind = e.target.value as TrackStructureKind;
+                            updateStructure(structure.id, {
+                              kind,
+                              clearanceM:
+                                structure.clearanceM ||
+                                DEFAULT_STRUCTURE_CLEARANCE[kind],
+                            });
+                          }}
+                          title="Мост или тоннель"
+                        >
+                          {STRUCTURE_KINDS.map((t) => (
+                            <option key={t.value} value={t.value}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </select>
+                        <NumberField
+                          label={
+                            structure.kind === "bridge" ? "Высота" : "Глубина"
+                          }
+                          value={structure.clearanceM}
+                          min={0}
+                          max={60}
+                          step={0.5}
+                          suffix="м"
+                          onChange={(clearanceM) =>
+                            updateStructure(structure.id, { clearanceM })
+                          }
+                        />
+                      </div>
+                      <div
+                        className="kerb-row-controls"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <NumberField
+                          label="Начало"
+                          value={structure.startS}
+                          min={0}
+                          max={Math.max(0, Math.round(analysis.profile.lengthM))}
+                          step={5}
+                          suffix="м"
+                          onChange={(startSValue) =>
+                            updateStructure(structure.id, { startS: startSValue })
+                          }
+                        />
+                        <NumberField
+                          label="Конец"
+                          value={structure.endS}
+                          min={0}
+                          max={Math.max(0, Math.round(analysis.profile.lengthM))}
+                          step={5}
+                          suffix="м"
+                          onChange={(endS) => updateStructure(structure.id, { endS })}
+                        />
+                      </div>
                     </div>
-                    <div
-                      className="kerb-row-controls"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <NumberField
-                        label="Начало"
-                        value={structure.startS}
-                        min={0}
-                        max={Math.max(0, Math.round(analysis.profile.lengthM))}
-                        step={5}
-                        suffix="м"
-                        onChange={(startSValue) =>
-                          updateStructure(structure.id, { startS: startSValue })
-                        }
-                      />
-                      <NumberField
-                        label="Конец"
-                        value={structure.endS}
-                        min={0}
-                        max={Math.max(0, Math.round(analysis.profile.lengthM))}
-                        step={5}
-                        suffix="м"
-                        onChange={(endS) => updateStructure(structure.id, { endS })}
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -817,7 +930,7 @@ export function PropertiesPanel() {
           <div className="panel-body">
             {analysis.warnings.length === 0 ? (
               <p className="panel-hint">
-                Критических пересечений без моста или тоннеля не найдено.
+                Предупреждений по геометрии, уклону, бэнкингу и пересечениям не найдено.
               </p>
             ) : listsCollapsed ? (
               <p className="panel-hint">Предупреждений: {analysis.warnings.length}</p>

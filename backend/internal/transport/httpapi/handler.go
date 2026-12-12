@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -51,19 +52,39 @@ type ElevationService interface {
 }
 
 type Options struct {
-	FrontendURL   string
-	SecureCookies bool
-	HealthCheck   func(ctx context.Context) error
+	FrontendURL    string
+	SecureCookies  bool
+	HealthCheck    func(ctx context.Context) error
+	TrustedProxies []string
+	RateLimit      RateLimitOptions
 }
 
+// RateLimitOptions configures the per-IP request budget applied to sensitive
+// endpoints. Zero per-minute values disable that bucket. When Configured is
+// false and the limits are left at zero, package defaults are used.
+type RateLimitOptions struct {
+	Configured         bool
+	Disabled           bool
+	AuthPerMinute      int
+	ElevationPerMinute int
+}
+
+const (
+	defaultAuthRatePerMinute      = 20
+	defaultElevationRatePerMinute = 120
+)
+
 type Handler struct {
-	auth      AuthService
-	projects  ProjectService
-	elevation ElevationService
-	frontend  string
-	secure    bool
-	health    func(ctx context.Context) error
-	startedAt time.Time
+	auth           AuthService
+	projects       ProjectService
+	elevation      ElevationService
+	frontend       string
+	secure         bool
+	health         func(ctx context.Context) error
+	startedAt      time.Time
+	trustedProxies []string
+	rateLimit      RateLimitOptions
+	limiter        *rateLimiter
 }
 
 func New(
@@ -75,19 +96,37 @@ func New(
 	if opts.FrontendURL == "" {
 		opts.FrontendURL = "http://localhost:5173"
 	}
+	if !opts.RateLimit.Disabled && !opts.RateLimit.Configured {
+		if opts.RateLimit.AuthPerMinute == 0 {
+			opts.RateLimit.AuthPerMinute = defaultAuthRatePerMinute
+		}
+		if opts.RateLimit.ElevationPerMinute == 0 {
+			opts.RateLimit.ElevationPerMinute = defaultElevationRatePerMinute
+		}
+	}
 	return &Handler{
-		auth:      auth,
-		projects:  projects,
-		elevation: elevation,
-		frontend:  opts.FrontendURL,
-		secure:    opts.SecureCookies,
-		health:    opts.HealthCheck,
-		startedAt: time.Now(),
+		auth:           auth,
+		projects:       projects,
+		elevation:      elevation,
+		frontend:       opts.FrontendURL,
+		secure:         opts.SecureCookies,
+		health:         opts.HealthCheck,
+		startedAt:      time.Now(),
+		trustedProxies: opts.TrustedProxies,
+		rateLimit:      opts.RateLimit,
+		limiter:        newRateLimiter(time.Minute),
 	}
 }
 
 func (h *Handler) Router(corsOrigins []string) *gin.Engine {
 	r := gin.New()
+	// Forwarded headers are only trusted when an explicit proxy list is
+	// configured. Otherwise a client could spoof X-Forwarded-For and bypass
+	// the per-IP rate limits below.
+	if err := r.SetTrustedProxies(h.trustedProxies); err != nil {
+		slog.Error("invalid trusted proxies, forwarded headers disabled", "error", err)
+		_ = r.SetTrustedProxies(nil)
+	}
 	r.Use(gin.Logger(), gin.Recovery())
 	r.Use(cors.New(cors.Config{
 		AllowOrigins:     corsOrigins,
@@ -103,13 +142,17 @@ func (h *Handler) Router(corsOrigins []string) *gin.Engine {
 	api.GET("/health", h.handleHealth)
 
 	authRoutes := api.Group("/auth")
-	authRoutes.POST("/register", h.register)
-	authRoutes.POST("/login", h.login)
-	authRoutes.POST("/refresh", h.refresh)
+	authRoutes.POST("/register", h.limit("auth", h.rateLimit.AuthPerMinute), h.register)
+	authRoutes.POST("/login", h.limit("auth", h.rateLimit.AuthPerMinute), h.login)
+	authRoutes.POST("/refresh", h.limit("auth", h.rateLimit.AuthPerMinute), h.refresh)
 	authRoutes.POST("/logout", h.logout)
 	authRoutes.GET("/me", h.requireAuth, h.me)
 	authRoutes.GET("/oauth/providers", h.oauthProviders)
-	authRoutes.GET("/oauth/:provider/start", h.oauthStart)
+	authRoutes.GET(
+		"/oauth/:provider/start",
+		h.limit("auth", h.rateLimit.AuthPerMinute),
+		h.oauthStart,
+	)
 	authRoutes.GET("/oauth/:provider/callback", h.oauthCallback)
 
 	projects := api.Group("/projects")
@@ -120,7 +163,11 @@ func (h *Handler) Router(corsOrigins []string) *gin.Engine {
 	projects.PUT("/:id", h.putProject)
 	projects.DELETE("/:id", h.deleteProject)
 
-	api.POST("/elevation/batch", h.batchElevation)
+	api.POST(
+		"/elevation/batch",
+		h.limit("elevation", h.rateLimit.ElevationPerMinute),
+		h.batchElevation,
+	)
 
 	return r
 }

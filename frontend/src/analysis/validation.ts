@@ -1,6 +1,15 @@
 import type { TrackStructure } from "../model/types";
 import type { ShapeStation } from "../geometry/trackShape";
+import type { TrackProfile } from "./profile";
 import { structureAt } from "./structures";
+
+/**
+ * Conservative limits for the preliminary realism check. Real circuits rarely
+ * exceed these values, so crossing them is a useful warning rather than a
+ * hard validation error.
+ */
+export const MAX_REALISTIC_GRADE_PCT = 25;
+export const MAX_REALISTIC_BANKING_DEG = 30;
 
 export type TrackWarningSeverity = "info" | "warning" | "error";
 
@@ -178,4 +187,60 @@ export function validateTrack(
   }
 
   return { warnings, crossings };
+}
+
+/**
+ * Preliminary elevation/banking realism checks. These warn about values that
+ * are far outside normal circuit geometry; detailed FIA limits live in the
+ * homologation layer.
+ */
+export function validateProfile(profile: TrackProfile): TrackWarning[] {
+  const warnings: TrackWarning[] = [];
+  let steepestGrade: { value: number; s: number } | null = null;
+  let highestBanking: { value: number; s: number } | null = null;
+
+  for (const station of profile.stations) {
+    if (
+      Number.isFinite(station.gradePct) &&
+      (!steepestGrade || Math.abs(station.gradePct) > Math.abs(steepestGrade.value))
+    ) {
+      steepestGrade = { value: station.gradePct, s: station.s };
+    }
+    if (
+      Number.isFinite(station.bankingDeg) &&
+      (!highestBanking || Math.abs(station.bankingDeg) > Math.abs(highestBanking.value))
+    ) {
+      highestBanking = { value: station.bankingDeg, s: station.s };
+    }
+  }
+
+  if (
+    steepestGrade &&
+    Math.abs(steepestGrade.value) > MAX_REALISTIC_GRADE_PCT
+  ) {
+    warnings.push({
+      code: "unrealistic-grade",
+      severity: "warning",
+      message: `Уклон ${Math.abs(steepestGrade.value).toFixed(1)}% на ${Math.round(
+        steepestGrade.s,
+      )} м превышает разумный предел ${MAX_REALISTIC_GRADE_PCT}%`,
+      s: steepestGrade.s,
+    });
+  }
+
+  if (
+    highestBanking &&
+    Math.abs(highestBanking.value) > MAX_REALISTIC_BANKING_DEG
+  ) {
+    warnings.push({
+      code: "unrealistic-banking",
+      severity: "warning",
+      message: `Бэнкинг ${Math.abs(highestBanking.value).toFixed(1)}° на ${Math.round(
+        highestBanking.s,
+      )} м превышает разумный предел ${MAX_REALISTIC_BANKING_DEG}°`,
+      s: highestBanking.s,
+    });
+  }
+
+  return warnings;
 }

@@ -1,38 +1,29 @@
 import {
-  DEFAULT_CAR,
-  DEFAULT_LINE_SETTINGS,
-  DEFAULT_PIT_LANE,
-  DEFAULT_STRUCTURE_CLEARANCE,
-  KERB_SPECS,
-  RACING_LINE_MODES,
-  RUNOFF_SPECS,
-  STRUCTURE_KINDS,
-  BARRIER_TYPES,
-  TRACKSIDE_KINDS,
-  MIN_BARRIER_POINTS,
-  MIN_TRACKSIDE_POINTS,
-  tracksideHasCapacity,
+  barrierSchema,
+  carSchema,
+  clamp,
+  kerbSchema,
+  lineSettingsSchema,
+  parseCornerMarker,
+  parseSegmentInput,
+  parseTrackPoint,
+  parseValidArray,
+  pitLaneSchema,
+  runoffSectionSchema,
+  structureSchema,
+  trackProjectSchema,
+  tracksideSchema,
+  viewSchema,
+} from "../model/schema";
+import {
   type Barrier,
-  type BarrierType,
-  type CarParams,
   type CornerMarker,
-  type ElevationMode,
   type KerbSection,
-  type KerbSide,
-  type KerbType,
-  type LatLon,
-  type PitLane,
-  type PointType,
-  type RacingLineMode,
-  type RacingLineSettings,
   type RunOffSection,
-  type RunOffSide,
-  type RunOffType,
   type TrackPoint,
   type TrackProject,
+  type TrackSegment,
   type TrackStructure,
-  type TrackStructureKind,
-  type TracksideKind,
   type TracksideObject,
 } from "../model/types";
 import { isUUID, newUUID } from "../utils/ids";
@@ -53,24 +44,12 @@ function normalizeSchemaVersion(raw: unknown): 1 {
   throw new Error(`Неподдерживаемая версия проекта: ${String(raw)}`);
 }
 
-const KERB_TYPES = new Set(Object.keys(KERB_SPECS));
-const RUNOFF_TYPES = new Set(Object.keys(RUNOFF_SPECS));
-const STRUCTURE_TYPES = new Set(STRUCTURE_KINDS.map((kind) => kind.value));
-const LINE_MODES = new Set(RACING_LINE_MODES.map((mode) => mode.value));
-const POINT_TYPES = new Set<PointType>(["smooth", "corner", "kink"]);
-const ELEVATION_MODES = new Set<ElevationMode>(["terrain", "manual", "relative"]);
-const SIDES = new Set<KerbSide>(["left", "right", "both"]);
-
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function finite(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function positive(value: unknown, fallback: number): number {
-  return Math.max(0, finite(value, fallback));
 }
 
 function optionalNumber(value: unknown): number | null {
@@ -116,271 +95,114 @@ function normalizePoint(
   raw: unknown,
   usedIds: Set<string>,
 ): TrackPoint | null {
-  if (!isRecord(raw)) return null;
-  const lat = finite(raw.lat, Number.NaN);
-  const lon = finite(raw.lon, Number.NaN);
-  if (
-    !Number.isFinite(lat) ||
-    !Number.isFinite(lon) ||
-    lat < -90 ||
-    lat > 90 ||
-    lon < -180 ||
-    lon > 180
-  ) {
-    return null;
-  }
-
-  let id = text(raw.id, "");
+  const point = parseTrackPoint(raw);
+  if (!point) return null;
+  let id = point.id;
   if (!id || usedIds.has(id)) id = newId();
   usedIds.add(id);
-
-  const type = POINT_TYPES.has(raw.type as PointType)
-    ? (raw.type as PointType)
-    : "smooth";
-  const eleMode = ELEVATION_MODES.has(raw.eleMode as ElevationMode)
-    ? (raw.eleMode as ElevationMode)
-    : "terrain";
-  const banking = finite(raw.bankingDeg, 0);
-
-  return {
-    id,
-    lat,
-    lon,
-    type,
-    eleMode,
-    eleManual: optionalNumber(raw.eleManual),
-    bankingDeg: Math.max(-45, Math.min(60, banking)),
-    widthM: Math.max(1, Math.min(60, positive(raw.widthM, 12))),
-    locked: flag(raw.locked, false),
-  };
+  return { ...point, id };
 }
 
-function normalizeCar(raw: unknown): CarParams {
-  const car = isRecord(raw) ? raw : {};
-  return {
-    mu: Math.max(0.2, finite(car.mu, DEFAULT_CAR.mu)),
-    accel: Math.max(1, finite(car.accel, DEFAULT_CAR.accel)),
-    brake: Math.max(1, finite(car.brake, DEFAULT_CAR.brake)),
-    vmaxKph: Math.max(20, finite(car.vmaxKph, DEFAULT_CAR.vmaxKph)),
-    massKg: Math.max(200, finite(car.massKg, DEFAULT_CAR.massKg)),
-    powerKw: Math.max(0, finite(car.powerKw, DEFAULT_CAR.powerKw)),
-    downforce: Math.max(0, finite(car.downforce, DEFAULT_CAR.downforce)),
-    drag: Math.max(0, finite(car.drag, DEFAULT_CAR.drag)),
-  };
+function normalizeCar(raw: unknown) {
+  return carSchema.parse(raw);
 }
 
-function normalizeLineSettings(raw: unknown): RacingLineSettings {
-  const settings = isRecord(raw) ? raw : {};
-  const mode = LINE_MODES.has(settings.mode as RacingLineMode)
-    ? (settings.mode as RacingLineMode)
-    : DEFAULT_LINE_SETTINGS.mode;
-  return {
-    mode,
-    iterations: Math.max(
-      1,
-      Math.min(400, Math.round(finite(settings.iterations, DEFAULT_LINE_SETTINGS.iterations))),
-    ),
-    seed: Math.max(0, Math.round(finite(settings.seed, DEFAULT_LINE_SETTINGS.seed))),
-  };
+function normalizeLineSettings(raw: unknown) {
+  return lineSettingsSchema.parse(raw);
 }
 
 function normalizeKerbs(raw: unknown): KerbSection[] {
-  return array(raw)
-    .filter(isRecord)
-    .map((item) => {
-      const type: KerbType = KERB_TYPES.has(item.type as string)
-        ? (item.type as KerbType)
-        : "painted";
-      const side: KerbSide = SIDES.has(item.side as KerbSide)
-        ? (item.side as KerbSide)
-        : "right";
-      return {
-        id: text(item.id, newId()),
-        type,
-        side,
-        startS: Math.max(0, finite(item.startS, 0)),
-        endS: Math.max(0, finite(item.endS, 0)),
-      };
-    })
-    .filter((item) => item.endS !== item.startS);
-}
-
-function normalizeRunoffSide(raw: unknown): RunOffSide | undefined {
-  if (!isRecord(raw)) return undefined;
-  const type: RunOffType = RUNOFF_TYPES.has(raw.type as string)
-    ? (raw.type as RunOffType)
-    : "asphalt";
-  return {
-    type,
-    widthM: Math.max(0.5, finite(raw.widthM, RUNOFF_SPECS[type].widthM)),
-  };
+  return parseValidArray(raw, kerbSchema).filter(
+    (item) => item.endS !== item.startS,
+  );
 }
 
 function normalizeRunoffs(raw: unknown): RunOffSection[] {
-  return array(raw)
-    .filter(isRecord)
-    .map((item) => {
-      const id = text(item.id, newId());
-      const startS = Math.max(0, finite(item.startS, 0));
-      const endS = Math.max(0, finite(item.endS, 0));
-
-      // New per-side shape.
-      if (item.left !== undefined || item.right !== undefined) {
-        const left = normalizeRunoffSide(item.left);
-        const right = normalizeRunoffSide(item.right);
-        if (!left && !right) return null;
-        return {
-          id,
-          startS,
-          endS,
-          ...(left ? { left } : {}),
-          ...(right ? { right } : {}),
-        } satisfies RunOffSection;
-      }
-
-      // Legacy single-side shape: { type, side, widthM }.
-      const type: RunOffType = RUNOFF_TYPES.has(item.type as string)
-        ? (item.type as RunOffType)
-        : "asphalt";
-      const side: KerbSide = SIDES.has(item.side as KerbSide)
-        ? (item.side as KerbSide)
-        : "right";
-      const edge: RunOffSide = {
-        type,
-        widthM: Math.max(0.5, finite(item.widthM, RUNOFF_SPECS[type].widthM)),
-      };
-      return {
-        id,
-        startS,
-        endS,
-        ...(side === "left" || side === "both" ? { left: { ...edge } } : {}),
-        ...(side === "right" || side === "both" ? { right: { ...edge } } : {}),
-      } satisfies RunOffSection;
-    })
-    .filter((item): item is RunOffSection => item !== null && item.endS !== item.startS);
+  return parseValidArray(raw, runoffSectionSchema).filter(
+    (item): item is RunOffSection =>
+      item !== null && item.endS !== item.startS,
+  );
 }
 
 function normalizeStructures(raw: unknown): TrackStructure[] {
-  return array(raw)
-    .filter(isRecord)
-    .map((item) => {
-      const kind: TrackStructureKind = STRUCTURE_TYPES.has(
-        item.kind as TrackStructureKind,
-      )
-        ? (item.kind as TrackStructureKind)
-        : "bridge";
-      return {
-        id: text(item.id, newId()),
-        kind,
-        startS: Math.max(0, finite(item.startS, 0)),
-        endS: Math.max(0, finite(item.endS, 0)),
-        clearanceM: Math.max(
-          1,
-          finite(item.clearanceM, DEFAULT_STRUCTURE_CLEARANCE[kind]),
-        ),
-      };
-    })
-    .filter((item) => item.endS !== item.startS);
+  return parseValidArray(raw, structureSchema).filter(
+    (item) => item.endS !== item.startS,
+  );
 }
 
 function normalizeBarriers(raw: unknown): Barrier[] {
-  const barrierTypes = new Set<string>(BARRIER_TYPES.map((t) => t.value));
-  return array(raw)
-    .filter(isRecord)
-    .map((item): Barrier | null => {
-      const type: BarrierType = barrierTypes.has(item.type as string)
-        ? (item.type as BarrierType)
-        : "wall";
-      const points = array(item.points)
-        .filter(isRecord)
-        .map((point) => ({
-          lat: finite(point.lat, Number.NaN),
-          lon: finite(point.lon, Number.NaN),
-        }))
-        .filter(
-          (point) =>
-            Number.isFinite(point.lat) &&
-            Number.isFinite(point.lon) &&
-            point.lat >= -90 &&
-            point.lat <= 90 &&
-            point.lon >= -180 &&
-            point.lon <= 180,
-        );
-      if (points.length < MIN_BARRIER_POINTS) return null;
-      const coordinates: LatLon[] = [];
-      for (const point of points) {
-        coordinates.push({ lat: point.lat, lon: point.lon });
-      }
-      return { id: text(item.id, newId()), type, points: coordinates };
-    })
-    .filter((item): item is Barrier => item !== null);
+  return parseValidArray(raw, barrierSchema).filter(
+    (item): item is Barrier => item !== null,
+  );
 }
 
-const TRACKSIDE_KIND_VALUES = new Set<string>(TRACKSIDE_KINDS.map((t) => t.value));
-
 function normalizeTrackside(raw: unknown): TracksideObject[] {
-  return array(raw)
-    .filter(isRecord)
-    .map((item): TracksideObject | null => {
-      const kind: TracksideKind = TRACKSIDE_KIND_VALUES.has(item.kind as string)
-        ? (item.kind as TracksideKind)
-        : "stand";
-      const coordinates = array(item.points)
-        .filter(isRecord)
-        .map((point) => ({
-          lat: finite(point.lat, Number.NaN),
-          lon: finite(point.lon, Number.NaN),
-        }))
-        .filter(
-          (point) =>
-            Number.isFinite(point.lat) &&
-            Number.isFinite(point.lon) &&
-            point.lat >= -90 &&
-            point.lat <= 90 &&
-            point.lon >= -180 &&
-            point.lon <= 180,
-        );
-      if (coordinates.length < MIN_TRACKSIDE_POINTS) return null;
-      const points: LatLon[] = [];
-      for (const point of coordinates) {
-        points.push({ lat: point.lat, lon: point.lon });
-      }
-      const object: TracksideObject = {
-        id: text(item.id, newId()),
-        kind,
-        points,
-      };
-      const capacity = optionalNumber(item.capacity);
-      if (tracksideHasCapacity(kind) && capacity !== null) {
-        object.capacity = Math.max(0, Math.round(capacity));
-      }
-      return object;
-    })
-    .filter((item): item is TracksideObject => item !== null);
+  return parseValidArray(raw, tracksideSchema).filter(
+    (item): item is TracksideObject => item !== null,
+  );
+}
+
+function normalizeSegments(
+  raw: unknown,
+  points: TrackPoint[],
+  closed: boolean,
+): TrackSegment[] {
+  const indexById = new Map(points.map((point, index) => [point.id, index]));
+  const seen = new Set<string>();
+  const segments: TrackSegment[] = [];
+
+  for (const item of array(raw)) {
+    const parsed = parseSegmentInput(item);
+    if (!parsed) continue;
+    const fromId = parsed.fromId.trim();
+    const toId = parsed.toId.trim();
+    const fromIndex = indexById.get(fromId);
+    const toIndex = indexById.get(toId);
+    if (fromIndex === undefined || toIndex === undefined) continue;
+    const adjacent = closed
+      ? toIndex === (fromIndex + 1) % points.length
+      : toIndex === fromIndex + 1;
+    if (!adjacent) continue;
+
+    const segment: TrackSegment = { fromId, toId };
+    if (parsed.widthM !== undefined) {
+      segment.widthM = clamp(parsed.widthM, 3, 60);
+    }
+    if (parsed.surface === "asphalt") segment.surface = "asphalt";
+    if (parsed.eleOverride !== undefined) {
+      segment.eleOverride = parsed.eleOverride;
+    }
+    if (parsed.bankingOverrideDeg !== undefined) {
+      segment.bankingOverrideDeg = clamp(parsed.bankingOverrideDeg, -30, 45);
+    }
+    if (
+      segment.widthM === undefined &&
+      segment.surface === undefined &&
+      segment.eleOverride === undefined &&
+      segment.bankingOverrideDeg === undefined
+    ) {
+      continue;
+    }
+    const key = `${fromId}:${toId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    segments.push(segment);
+  }
+  return segments;
 }
 
 function normalizeCorners(raw: unknown): CornerMarker[] {
   return array(raw)
     .filter(isRecord)
     .map((item, index): CornerMarker | null => {
-      const lat = finite(item.lat, Number.NaN);
-      const lon = finite(item.lon, Number.NaN);
-      if (
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lon) ||
-        lat < -90 ||
-        lat > 90 ||
-        lon < -180 ||
-        lon > 180
-      ) {
-        return null;
-      }
-      const number = text(item.number, "").trim() || String(index + 1);
-      const name = text(item.name, "").trim();
+      const corner = parseCornerMarker(item);
+      if (!corner) return null;
+      const number = text(corner.number, "").trim() || String(index + 1);
+      const name = text(corner.name, "").trim();
       return {
-        id: text(item.id, newId()),
-        lat,
-        lon,
+        id: corner.id,
+        lat: corner.lat,
+        lon: corner.lon,
         number,
         ...(name ? { name } : {}),
       };
@@ -388,53 +210,12 @@ function normalizeCorners(raw: unknown): CornerMarker[] {
     .filter((item): item is CornerMarker => item !== null);
 }
 
-function normalizePitLane(raw: unknown): PitLane {
-  if (!isRecord(raw)) return { ...DEFAULT_PIT_LANE, points: [] };
-  const points = array(raw.points)
-    .filter(isRecord)
-    .map((point) => ({
-      id: text(point.id, newId()),
-      lat: finite(point.lat, Number.NaN),
-      lon: finite(point.lon, Number.NaN),
-    }))
-    .filter(
-      (point) =>
-        Number.isFinite(point.lat) &&
-        Number.isFinite(point.lon) &&
-        point.lat >= -90 &&
-        point.lat <= 90 &&
-        point.lon >= -180 &&
-        point.lon <= 180,
-    );
-  const limiter = optionalNumber(raw.limiterStartM);
-  return {
-    points,
-    speedLimitKph: Math.max(
-      10,
-      Math.min(200, finite(raw.speedLimitKph, DEFAULT_PIT_LANE.speedLimitKph)),
-    ),
-    limiterStartM: limiter === null ? null : Math.max(0, limiter),
-  };
+function normalizePitLane(raw: unknown) {
+  return pitLaneSchema.parse(raw);
 }
 
-function normalizeView(raw: unknown): TrackProject["view"] | undefined {
-  if (!isRecord(raw) || !Array.isArray(raw.center) || raw.center.length < 2) {
-    return undefined;
-  }
-  const lon = raw.center[0];
-  const lat = raw.center[1];
-  const zoom = raw.zoom;
-  if (
-    typeof lon !== "number" ||
-    typeof lat !== "number" ||
-    typeof zoom !== "number" ||
-    !Number.isFinite(lon) ||
-    !Number.isFinite(lat) ||
-    !Number.isFinite(zoom)
-  ) {
-    return undefined;
-  }
-  return { center: [lon, lat], zoom };
+function normalizeView(raw: unknown): TrackProject["view"] {
+  return viewSchema.parse(raw);
 }
 
 /** Validates an unknown JSON project and fills safe defaults. */
@@ -463,7 +244,9 @@ export function normalizeTrackProject(
   const rawId = text(raw.id, "");
   const projectId = isUUID(rawId) ? rawId : newId();
 
-  return {
+  // The schema is the source of truth for the persisted shape; parsing the
+  // assembled project guarantees no malformed section can leak further.
+  return trackProjectSchema.parse({
     id: projectId,
     schemaVersion: normalizeSchemaVersion(raw.schemaVersion),
     name: text(raw.name, fallbackName),
@@ -475,6 +258,7 @@ export function normalizeTrackProject(
     kerbs: normalizeKerbs(raw.kerbs),
     runoffs: normalizeRunoffs(raw.runoffs),
     structures: normalizeStructures(raw.structures),
+    segments: normalizeSegments(raw.segments, points, closed),
     barriers: normalizeBarriers(raw.barriers),
     trackside: normalizeTrackside(raw.trackside),
     corners: normalizeCorners(raw.corners),
@@ -482,7 +266,7 @@ export function normalizeTrackProject(
     lineSettings: normalizeLineSettings(raw.lineSettings),
     units: "metric",
     view: normalizeView(raw.view),
-  };
+  });
 }
 
 interface ParsedFeature {

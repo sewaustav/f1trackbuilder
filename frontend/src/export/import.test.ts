@@ -28,6 +28,10 @@ function projectPayload() {
       },
     ],
     structures: [{ id: "s1", kind: "bridge", startS: 80, endS: 90, clearanceM: 12 }],
+    segments: [
+      { fromId: "p1", toId: "p2", widthM: 14, bankingOverrideDeg: 8 },
+      { fromId: "p2", toId: "p3", eleOverride: 120, surface: "asphalt" },
+    ],
     corners: [
       { id: "c1", lat: 47.578, lon: 19.04, number: "1", name: "First" },
       { id: "c2", lat: 47.579, lon: 19.041, number: "3a" },
@@ -66,6 +70,10 @@ describe("importTrackFromGeoJson", () => {
     expect(result.project.runoffs?.[0].left?.widthM).toBe(8);
     expect(result.project.runoffs?.[0].right?.type).toBe("grass");
     expect(result.project.structures?.[0].kind).toBe("bridge");
+    expect(result.project.segments).toEqual([
+      { fromId: "p1", toId: "p2", widthM: 14, bankingOverrideDeg: 8 },
+      { fromId: "p2", toId: "p3", eleOverride: 120, surface: "asphalt" },
+    ]);
     expect(result.project.corners).toEqual([
       { id: "c1", lat: 47.578, lon: 19.04, number: "1", name: "First" },
       { id: "c2", lat: 47.579, lon: 19.041, number: "3a" },
@@ -352,6 +360,28 @@ describe("importTrackFromGeoJson", () => {
     });
     expect(normalized.runoffs?.[1]?.left).toBeUndefined();
     expect(normalized.runoffs?.[1]?.right).toEqual({ type: "asphalt", widthM: 2 });
+  });
+
+  it("keeps only valid adjacent segment overrides", () => {
+    const normalized = normalizeTrackProject({
+      name: "Segments",
+      closed: true,
+      points,
+      segments: [
+        { fromId: "p1", toId: "p2", widthM: 15 },
+        { fromId: "p3", toId: "p1", bankingOverrideDeg: 6 },
+        { fromId: "p1", toId: "p3", widthM: 11 },
+        { fromId: "missing", toId: "p2", widthM: 11 },
+        { fromId: "p2", toId: "p3", widthM: 200, surface: "gravel" },
+        { fromId: "p1", toId: "p2", widthM: 18 },
+      ],
+    });
+
+    expect(normalized.segments).toEqual([
+      { fromId: "p1", toId: "p2", widthM: 15 },
+      { fromId: "p3", toId: "p1", bankingOverrideDeg: 6 },
+      { fromId: "p2", toId: "p3", widthM: 60 },
+    ]);
   });
 
   it("migrates a legacy non-UUID project id to a UUID", () => {

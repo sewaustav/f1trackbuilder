@@ -39,6 +39,13 @@ func newTestHandler() (*Handler, *memory.Store) {
 }
 
 func newTestHandlerWithElevation(elevation ElevationService) (*Handler, *memory.Store) {
+	return newTestHandlerWithOptions(elevation, Options{})
+}
+
+func newTestHandlerWithOptions(
+	elevation ElevationService,
+	opts Options,
+) (*Handler, *memory.Store) {
 	store := memory.New()
 	authService := authsvc.New(store, authsvc.Config{
 		AccessTTL:         time.Hour,
@@ -47,9 +54,8 @@ func newTestHandlerWithElevation(elevation ElevationService) (*Handler, *memory.
 		AllowRegistration: true,
 		OAuth:             auth.NewOAuthRegistry(nil),
 	})
-	h := New(authService, projectsvc.New(store), elevation, Options{
-		HealthCheck: store.Ping,
-	})
+	opts.HealthCheck = store.Ping
+	h := New(authService, projectsvc.New(store), elevation, opts)
 	return h, store
 }
 

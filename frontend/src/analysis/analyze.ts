@@ -9,6 +9,7 @@ import {
   type RunOffSection,
   type TerrainSample,
   type TrackPoint,
+  type TrackSegment,
   type TrackStructure,
 } from "../model/types";
 import { buildProfile, type TrackProfile } from "./profile";
@@ -16,6 +17,7 @@ import { buildKerbLimits, combineSideLimits } from "./kerbs";
 import { buildRunoffLimits } from "./runoffs";
 import { computeRacingLine, type RacingPoint } from "./racing";
 import {
+  validateProfile,
   validateTrack,
   type TrackCrossing,
   type TrackWarning,
@@ -67,7 +69,7 @@ export interface TrackAnalysis {
   crossings: TrackCrossing[];
 }
 
-const EMPTY: TrackAnalysis = {
+export const EMPTY_ANALYSIS: TrackAnalysis = {
   profile: {
     stations: [],
     lengthM: 0,
@@ -108,6 +110,7 @@ export interface AnalyzeOptions {
   kerbs?: KerbSection[];
   runoffs?: RunOffSection[];
   structures?: TrackStructure[];
+  segments?: TrackSegment[];
   lineSettings?: RacingLineSettings;
 }
 
@@ -127,7 +130,7 @@ export function downforceAccel(speed: number, car: CarParams): number {
 }
 
 /** Power-limited longitudinal acceleration at a given speed (m/s²). */
-function powerAccel(speed: number, car: CarParams): number {
+export function powerAccel(speed: number, car: CarParams): number {
   const power = Math.max(0, num(car.powerKw, 750)) * 1000;
   if (power <= 0) return 0;
   if (speed < 0.5) return Infinity;
@@ -138,13 +141,13 @@ function powerAccel(speed: number, car: CarParams): number {
  * Aerodynamic drag deceleration from the drag coefficient. Top speed is now
  * emergent from power vs. drag; `vmaxKph` only acts as a hard safety cap.
  */
-function dragDecel(speed: number, car: CarParams): number {
+export function dragDecel(speed: number, car: CarParams): number {
   const cdA = Math.max(0, num(car.drag, DEFAULT_CAR.drag));
   return (0.5 * AIR_DENSITY * cdA * speed * speed) / safeMass(car);
 }
 
 /** Net longitudinal acceleration available from the engine at a given speed. */
-function driveAccel(speed: number, car: CarParams): number {
+export function driveAccel(speed: number, car: CarParams): number {
   const traction =
     Math.max(0, num(car.accel, DEFAULT_CAR.accel)) +
     TRACTION_DOWNFORCE_GAIN * downforceAccel(speed, car);
@@ -156,7 +159,7 @@ function driveAccel(speed: number, car: CarParams): number {
 }
 
 /** Braking deceleration: mechanical grip plus downforce-enhanced tyres and drag. */
-function brakeDecel(speed: number, car: CarParams): number {
+export function brakeDecel(speed: number, car: CarParams): number {
   return (
     Math.max(0, num(car.brake, DEFAULT_CAR.brake)) +
     BRAKE_DOWNFORCE_GAIN * downforceAccel(speed, car) +
@@ -179,7 +182,7 @@ export function lateralAccelForBanking(bankingDeg: number, mu: number): number {
  * The closed-form solution avoids iterating and correctly makes fast corners
  * effectively aero-limited instead of tyre-limited.
  */
-function cornerSpeed(
+export function cornerSpeed(
   curvature: number,
   bankingDeg: number,
   car: CarParams,
@@ -400,16 +403,17 @@ export function analyzeTrack(
   car: CarParams,
   options: AnalyzeOptions = {},
 ): TrackAnalysis {
-  if (points.length < 2) return EMPTY;
+  if (points.length < 2) return EMPTY_ANALYSIS;
 
   const terrain = options.terrain ?? [];
   const startS = options.startS ?? null;
   const kerbs = options.kerbs ?? [];
   const runoffs = options.runoffs ?? [];
   const structures = options.structures ?? [];
+  const segments = options.segments ?? [];
   const lineSettings = options.lineSettings ?? DEFAULT_LINE_SETTINGS;
 
-  const profile = buildProfile(points, closed, terrain, structures);
+  const profile = buildProfile(points, closed, terrain, structures, segments);
   const limits = combineSideLimits(
     profile.stations.length,
     buildKerbLimits(profile.stations, kerbs),
@@ -463,6 +467,7 @@ export function analyzeTrack(
     closed,
     structures,
   );
+  warnings.push(...validateProfile(profile));
 
   return {
     profile,

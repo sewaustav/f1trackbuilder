@@ -30,6 +30,12 @@ cp .env.example .env
 | `AUTH_SESSION_TTL_HOURS` | `720` | Устаревшее имя refresh-TTL; используется, только если `AUTH_REFRESH_TTL_HOURS` пуст |
 | `AUTH_BCRYPT_COST` | `12` | Стоимость bcrypt (4–15); в тестах используется 4 |
 | `AUTH_ALLOW_REGISTRATION` | `true` | Разрешить самостоятельную регистрацию |
+| `RATE_LIMIT_ENABLED` | `true` | Включить per-IP rate limits для auth и elevation |
+| `RATE_LIMIT_AUTH_PER_MINUTE` | `20` | Лимит запросов register/login/refresh/OAuth start с одного IP в минуту; `0` отключает корзину |
+| `RATE_LIMIT_ELEVATION_PER_MINUTE` | `120` | Лимит запросов `/elevation/batch` с одного IP в минуту; `0` отключает корзину |
+| `TRUSTED_PROXIES` | пусто | CIDR/IP reverse proxy через запятую. Пусто — `X-Forwarded-For` не используется, поэтому клиент не может подделать IP и обойти лимит |
+
+Лимиты хранятся в памяти процесса. При запуске нескольких реплик бэкенда счётчики не разделяются — для горизонтального масштабирования их нужно вынести в общий store (например, Redis).
 | `OAUTH_FRONTEND_URL` | первый `CORS_ORIGINS` | Куда редиректить после OAuth (`/#oauth_refresh_token=...`) |
 | `OAUTH_REDIRECT_BASE_URL` | `http://localhost:8080` | Публичный базовый URL API для callback-URL провайдеров |
 | `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | пусто | Включают Google OAuth, если заданы оба |

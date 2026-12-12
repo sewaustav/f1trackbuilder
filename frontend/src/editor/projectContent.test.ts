@@ -32,6 +32,7 @@ function base(): ProjectContent {
     kerbs: [],
     runoffs: [],
     structures: [],
+    segments: [],
     barriers: [],
     trackside: [],
     corners: [],
@@ -69,6 +70,10 @@ describe("projectContentChanged", () => {
       (p) => ({ ...p, kerbs: [{ id: "k1", type: "painted", side: "right", startS: 0, endS: 10 }] }),
       (p) => ({ ...p, runoffs: [{ id: "r1", startS: 0, endS: 10 }] }),
       (p) => ({ ...p, structures: [{ id: "s1", kind: "bridge", startS: 0, endS: 10, clearanceM: 6 }] }),
+      (p) => ({
+        ...p,
+        segments: [{ fromId: "p1", toId: "p2", widthM: 14 }],
+      }),
       (p) => ({
         ...p,
         barriers: [
