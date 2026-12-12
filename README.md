@@ -41,7 +41,7 @@
 
 | Слой | Технологии |
 |---|---|
-| Фронт | React + Vite + TypeScript, MapLibre GL JS, Zustand, собственные SVG-графики профилей |
+| Фронт | React + Vite + TypeScript, MapLibre GL JS, Zustand, Zod (валидация проекта), собственные SVG-графики профилей |
 | Расчёты | чистые TS-модули `src/geometry`, `src/analysis` (профиль, кривизна, racing line, скорость); при нужде — Web Worker |
 | Бэк | Go, Gin, PostgreSQL (pgx), opaque access/refresh-токены + OAuth2 |
 | Инфра | Podman + `podman compose`, отдельный multi-stage `Dockerfile` для бэка и фронта |
