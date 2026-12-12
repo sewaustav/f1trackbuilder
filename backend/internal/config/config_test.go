@@ -36,6 +36,10 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("AUTH_ACCESS_TTL_MINUTES", "")
 	t.Setenv("AUTH_REFRESH_TTL_HOURS", "")
 	t.Setenv("AUTH_SESSION_TTL_HOURS", "")
+	t.Setenv("RATE_LIMIT_ENABLED", "")
+	t.Setenv("RATE_LIMIT_AUTH_PER_MINUTE", "")
+	t.Setenv("RATE_LIMIT_ELEVATION_PER_MINUTE", "")
+	t.Setenv("TRUSTED_PROXIES", "")
 
 	cfg, err := Load()
 	if err != nil {
@@ -56,10 +60,47 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Auth.RefreshTTL != 720*time.Hour {
 		t.Fatalf("refresh ttl: got %s", cfg.Auth.RefreshTTL)
 	}
+	if !cfg.RateLimit.Enabled {
+		t.Fatal("rate limiting should be enabled by default")
+	}
+	if cfg.RateLimit.AuthPerMinute != 20 ||
+		cfg.RateLimit.ElevationPerMinute != 120 {
+		t.Fatalf("rate limit defaults: %+v", cfg.RateLimit)
+	}
+	if len(cfg.TrustedProxies) != 0 {
+		t.Fatalf("trusted proxies: got %v", cfg.TrustedProxies)
+	}
 	if len(cfg.CORSOrigins) != 2 ||
 		cfg.CORSOrigins[0] != "http://localhost:5173" ||
 		cfg.CORSOrigins[1] != "http://127.0.0.1:5173" {
 		t.Fatalf("cors origins: got %v", cfg.CORSOrigins)
+	}
+}
+
+func TestRateLimitConfigOverrides(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://custom")
+	t.Setenv("RATE_LIMIT_ENABLED", "false")
+	t.Setenv("RATE_LIMIT_AUTH_PER_MINUTE", "5")
+	t.Setenv("RATE_LIMIT_ELEVATION_PER_MINUTE", "-1")
+	t.Setenv("TRUSTED_PROXIES", "10.0.0.0/8, 192.168.0.1")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RateLimit.Enabled {
+		t.Fatal("rate limiting should be disabled")
+	}
+	if cfg.RateLimit.AuthPerMinute != 5 {
+		t.Fatalf("auth limit: got %d", cfg.RateLimit.AuthPerMinute)
+	}
+	if cfg.RateLimit.ElevationPerMinute != 0 {
+		t.Fatalf("negative elevation limit should clamp to 0: got %d", cfg.RateLimit.ElevationPerMinute)
+	}
+	if len(cfg.TrustedProxies) != 2 ||
+		cfg.TrustedProxies[0] != "10.0.0.0/8" ||
+		cfg.TrustedProxies[1] != "192.168.0.1" {
+		t.Fatalf("trusted proxies: got %v", cfg.TrustedProxies)
 	}
 }
 
