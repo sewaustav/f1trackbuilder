@@ -1,3 +1,4 @@
+import { AnalysisEngine } from "../analysis/AnalysisEngine";
 import { Header } from "../components/Header";
 import { ProfilePanel } from "../components/ProfilePanel";
 import { PropertiesPanel } from "../components/PropertiesPanel";
@@ -27,6 +28,7 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <AnalysisEngine />
       <Header />
       <div className={`workspace${rightPanelOpen ? "" : " right-collapsed"}`}>
         <Toolbar />

@@ -3,7 +3,12 @@ import { useEffect, useState } from "react";
 import { API_BASE, getHealth } from "../api/client";
 import { selectTrackProject, useProjectStore } from "../editor/store";
 import { useUiStore, type BaseLayer } from "../app/uiStore";
-import { analyzeTrack } from "../analysis/analyze";
+import { cachedAnalysis } from "../analysis/analysisStore";
+import {
+  analysisInputFromState,
+  analysisSignature,
+  analyzeInput,
+} from "../analysis/input";
 import { useAuthStore } from "../auth/store";
 import { EXPORT_FORMATS, exportTrack, type ExportFormat } from "../export";
 import { requestNewProject } from "../editor/useUnsavedGuard";
@@ -47,15 +52,9 @@ export function Header() {
     }
     const info = EXPORT_FORMATS.find((item) => item.id === exportFormat);
     try {
-      const analysis = analyzeTrack(state.points, state.closed, state.car, {
-        terrain: state.terrainSamples,
-        startS: state.startS,
-        finishS: state.finishS,
-        kerbs: state.kerbs,
-        runoffs: state.runoffs,
-        structures: state.structures,
-        lineSettings: state.lineSettings,
-      });
+      const input = analysisInputFromState(state);
+      const signature = analysisSignature(input);
+      const analysis = cachedAnalysis(signature) ?? analyzeInput(input);
       const project = selectTrackProject(state);
       const text = exportTrack(exportFormat, { project, analysis });
       const blob = new Blob([text], { type: info?.mime ?? "application/octet-stream" });

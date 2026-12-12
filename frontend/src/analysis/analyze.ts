@@ -69,7 +69,7 @@ export interface TrackAnalysis {
   crossings: TrackCrossing[];
 }
 
-const EMPTY: TrackAnalysis = {
+export const EMPTY_ANALYSIS: TrackAnalysis = {
   profile: {
     stations: [],
     lengthM: 0,
@@ -403,7 +403,7 @@ export function analyzeTrack(
   car: CarParams,
   options: AnalyzeOptions = {},
 ): TrackAnalysis {
-  if (points.length < 2) return EMPTY;
+  if (points.length < 2) return EMPTY_ANALYSIS;
 
   const terrain = options.terrain ?? [];
   const startS = options.startS ?? null;
