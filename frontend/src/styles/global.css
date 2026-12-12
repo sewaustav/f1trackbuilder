@@ -1381,6 +1381,11 @@ select {
   color: var(--amber);
 }
 
+.status-computing {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .status-hint {
   flex: 1 1 220px;
   min-width: 0;
