@@ -1,15 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  bankingForTurn,
   brakeDecel,
   cornerSpeed,
   downforceAccel,
   dragDecel,
+  DRIVETRAIN_EFFICIENCY,
   driveAccel,
   lateralAccelForBanking,
+  lateralGripAtSpeed,
+  MAX_BRAKE_DECEL,
   powerAccel,
+  tractionCircleFactor,
 } from "./analyze";
-import { DEFAULT_CAR, type CarParams } from "../model/types";
+import { DEFAULT_CAR, F1_2026_PRESET, type CarParams } from "../model/types";
 
 const G = 9.81;
 const AIR_DENSITY = 1.225;
@@ -17,6 +22,22 @@ const AIR_DENSITY = 1.225;
 function car(overrides: Partial<CarParams> = {}): CarParams {
   return { ...DEFAULT_CAR, ...overrides };
 }
+
+describe("F1 2026 preset", () => {
+  it("is the default car for new projects", () => {
+    expect(DEFAULT_CAR).toEqual(F1_2026_PRESET);
+    expect(F1_2026_PRESET).toMatchObject({
+      mu: 1.6,
+      accel: 12,
+      brake: 45,
+      vmaxKph: 350,
+      massKg: 768,
+      powerKw: 750,
+      downforce: 5.5,
+      drag: 1.3,
+    });
+  });
+});
 
 describe("downforceAccel", () => {
   it("grows with the square of speed", () => {
@@ -69,10 +90,76 @@ describe("lateralAccelForBanking", () => {
   });
 });
 
+describe("bankingForTurn", () => {
+  it("keeps positive banking for a right turn and flips it for a left", () => {
+    expect(bankingForTurn(12, 1 / 50)).toBe(12);
+    expect(bankingForTurn(12, -1 / 50)).toBe(-12);
+  });
+
+  it("ignores banking on a straight", () => {
+    expect(bankingForTurn(12, 0)).toBe(0);
+    expect(bankingForTurn(12, Number.NaN)).toBe(0);
+  });
+});
+
+describe("lateralGripAtSpeed", () => {
+  const noAero = car({ downforce: 0 });
+
+  it("matches the static banked-grip model at rest", () => {
+    expect(lateralGripAtSpeed(0, noAero)).toBeCloseTo(
+      lateralAccelForBanking(0, 1.6),
+      6,
+    );
+    expect(lateralGripAtSpeed(0, noAero, 12)).toBeCloseTo(
+      lateralAccelForBanking(12, 1.6),
+      6,
+    );
+  });
+
+  it("adds downforce grip with diminishing returns", () => {
+    // Moderate downforce keeps this below the 6g cap (the F1 2026 preset
+    // default reaches the cap at this speed).
+    const aero = car({ downforce: 3.5 });
+    const grip = lateralGripAtSpeed(100, aero);
+    const noAeroGrip = lateralGripAtSpeed(100, noAero);
+
+    expect(grip).toBeGreaterThan(noAeroGrip);
+    // A naive load-proportional model would exceed the 6g cap; tyre load
+    // sensitivity keeps it below both that and the cap.
+    expect(grip).toBeLessThan(6 * G);
+    expect(grip).toBeLessThan(aero.mu * (G + downforceAccel(100, aero)));
+  });
+
+  it("reduces available grip on a slope", () => {
+    const flat = lateralGripAtSpeed(0, noAero, 0, 0);
+
+    expect(lateralGripAtSpeed(0, noAero, 0, 20)).toBeLessThan(flat);
+    expect(lateralGripAtSpeed(0, noAero, 0, -20)).toBeLessThan(flat);
+  });
+});
+
+describe("tractionCircleFactor", () => {
+  it("returns full grip when not cornering", () => {
+    expect(tractionCircleFactor(0, 10)).toBe(1);
+  });
+
+  it("follows a circle and clamps outside the limit", () => {
+    expect(tractionCircleFactor(5, 10)).toBeCloseTo(Math.sqrt(0.75), 9);
+    expect(tractionCircleFactor(10, 10)).toBe(0);
+    expect(tractionCircleFactor(15, 10)).toBe(0);
+  });
+
+  it("fails open for missing limits", () => {
+    expect(tractionCircleFactor(5, 0)).toBe(1);
+    expect(tractionCircleFactor(Number.NaN, 10)).toBe(1);
+  });
+});
+
 describe("powerAccel", () => {
-  it("is power divided by mass and speed", () => {
+  it("is drivetrain-limited power divided by mass and speed", () => {
     expect(powerAccel(50, DEFAULT_CAR)).toBeCloseTo(
-      (DEFAULT_CAR.powerKw * 1000) / (DEFAULT_CAR.massKg * 50),
+      (DEFAULT_CAR.powerKw * 1000 * DRIVETRAIN_EFFICIENCY) /
+        (DEFAULT_CAR.massKg * 50),
       6,
     );
   });
@@ -130,6 +217,16 @@ describe("driveAccel", () => {
       driveAccel(40, car({ downforce: 0 })),
     );
   });
+
+  it("leaves less traction while cornering", () => {
+    // Low speed is traction-limited, so the grip circle actually matters.
+    expect(driveAccel(40, DEFAULT_CAR, 0.5)).toBeLessThan(
+      driveAccel(40, DEFAULT_CAR, 1),
+    );
+    expect(driveAccel(40, DEFAULT_CAR, 0)).toBeLessThan(
+      driveAccel(40, DEFAULT_CAR, 0.5),
+    );
+  });
 });
 
 describe("brakeDecel", () => {
@@ -138,14 +235,24 @@ describe("brakeDecel", () => {
   });
 
   it("adds downforce and drag braking at speed", () => {
+    // Stay below the peak-braking cap (the F1 2026 preset default hits it).
+    const brakes = car({ brake: 20 });
+    const speed = 50;
     const expected =
-      DEFAULT_CAR.brake +
-      0.85 * downforceAccel(100, DEFAULT_CAR) +
-      dragDecel(100, DEFAULT_CAR);
+      brakes.brake + 0.5 * downforceAccel(speed, brakes) + dragDecel(speed, brakes);
 
-    expect(brakeDecel(100, DEFAULT_CAR)).toBeCloseTo(expected, 6);
-    expect(brakeDecel(200, DEFAULT_CAR)).toBeGreaterThan(
-      brakeDecel(100, DEFAULT_CAR),
+    expect(brakeDecel(speed, brakes)).toBeCloseTo(expected, 6);
+    expect(brakeDecel(speed, brakes)).toBeGreaterThan(brakes.brake);
+  });
+
+  it("caps peak braking at the tyre/driver limit", () => {
+    expect(brakeDecel(150, DEFAULT_CAR)).toBeCloseTo(MAX_BRAKE_DECEL, 6);
+    expect(brakeDecel(100, DEFAULT_CAR)).toBeCloseTo(MAX_BRAKE_DECEL, 6);
+  });
+
+  it("leaves less braking while cornering", () => {
+    expect(brakeDecel(100, DEFAULT_CAR, 0.5)).toBeLessThan(
+      brakeDecel(100, DEFAULT_CAR, 1),
     );
   });
 });
@@ -161,10 +268,14 @@ describe("cornerSpeed", () => {
     );
   });
 
-  it("allows more speed with positive banking", () => {
+  it("only counts banking that matches the turn direction", () => {
     const flat = cornerSpeed(1 / 50, 0, noAero);
+
+    // Positive curvature is a right-hand turn, which positive banking helps.
     expect(cornerSpeed(1 / 50, 12, noAero)).toBeGreaterThan(flat);
+    expect(cornerSpeed(-1 / 50, 12, noAero)).toBeLessThan(flat);
     expect(cornerSpeed(1 / 50, -12, noAero)).toBeLessThan(flat);
+    expect(cornerSpeed(-1 / 50, -12, noAero)).toBeGreaterThan(flat);
   });
 
   it("uses downforce to raise the aero-limited corner speed", () => {
@@ -185,5 +296,15 @@ describe("cornerSpeed", () => {
       Math.sqrt(4 * 1.6 * G),
       6,
     );
+  });
+
+  it("loses a little grip on a slope", () => {
+    const flat = cornerSpeed(1 / 50, 0, noAero);
+    const uphill = cornerSpeed(1 / 50, 0, noAero, 20);
+    const downhill = cornerSpeed(1 / 50, 0, noAero, -20);
+
+    expect(uphill).toBeLessThan(flat);
+    expect(downhill).toBeLessThan(flat);
+    expect(uphill).toBeCloseTo(downhill, 6);
   });
 });

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { analyzeTrack, EMPTY_ANALYSIS } from "./analyze";
+import {
+  absoluteDistanceS,
+  analyzeTrack,
+  EMPTY_ANALYSIS,
+  lapDistanceS,
+} from "./analyze";
 import {
   DEFAULT_CAR,
   DEFAULT_LINE_SETTINGS,
@@ -47,6 +52,14 @@ function circle(radiusM: number, count = 16): TrackPoint[] {
 }
 
 const tightCircle = circle(60);
+
+function withElevation(points: TrackPoint[], stepM: number): TrackPoint[] {
+  return points.map((point, index) => ({
+    ...point,
+    eleMode: "manual",
+    eleManual: index * stepM,
+  }));
+}
 
 function car(overrides: Partial<CarParams> = {}): CarParams {
   return { ...DEFAULT_CAR, ...overrides };
@@ -124,6 +137,52 @@ describe("analyzeTrack", () => {
     });
   });
 
+  it("keeps full throttle on a power-limited uphill while speed falls", () => {
+    // Long straight climbing ~8%: at high speed the engine cannot hold
+    // speed against drag plus gravity, so longitudinal accel is negative,
+    // but the driver is still flat out. The pedal split must attribute
+    // accel + (drag + rolling + grade) to the engine instead of reporting
+    // throttle = brake = 0.
+    const uphill = Array.from({ length: 6 }, (_, i) => ({
+      ...point(`u${i}`, 47.57, 19.04 + i * 0.01),
+      eleMode: "manual" as const,
+      eleManual: i * 60,
+    }));
+    const analysis = analyzeTrack(uphill, false, car({ powerKw: 180 }));
+    const n = analysis.speedKph.length;
+
+    let decelStations = 0;
+    for (let i = 0; i < n - 1; i++) {
+      if (analysis.longAccelMS2[i] < -0.2) {
+        decelStations++;
+        expect(analysis.brake[i]).toBe(0);
+        expect(analysis.throttle[i]).toBeGreaterThanOrEqual(0.95);
+      }
+      expect(analysis.throttle[i] * analysis.brake[i]).toBe(0);
+    }
+    expect(decelStations).toBeGreaterThan(3);
+  });
+
+  it("has no dead zone between the pedals on a downhill straight", () => {
+    const downhill = Array.from({ length: 6 }, (_, i) => ({
+      ...point(`d${i}`, 47.57, 19.04 + i * 0.01),
+      eleMode: "manual" as const,
+      eleManual: -i * 60,
+    }));
+    const analysis = analyzeTrack(downhill, false, car({ powerKw: 180 }));
+    const n = analysis.speedKph.length;
+
+    for (let i = 0; i < n - 1; i++) {
+      if (Math.abs(analysis.longAccelMS2[i]) > 0.2) {
+        expect(analysis.throttle[i] + analysis.brake[i]).toBeGreaterThan(0);
+      }
+      expect(analysis.throttle[i]).toBeGreaterThanOrEqual(0);
+      expect(analysis.throttle[i]).toBeLessThanOrEqual(1);
+      expect(analysis.brake[i]).toBeGreaterThanOrEqual(0);
+      expect(analysis.brake[i]).toBeLessThanOrEqual(1);
+    }
+  });
+
   it("laps faster with more grip, braking and acceleration", () => {
     const base = analyzeTrack(tightCircle, true, DEFAULT_CAR);
     const faster = analyzeTrack(
@@ -147,6 +206,101 @@ describe("analyzeTrack", () => {
 
     expect(capped.topSpeedKph).toBeLessThanOrEqual(120 + 1e-6);
     expect(capped.speedKph.every((speed) => speed <= 120 + 1e-6)).toBe(true);
+  });
+
+  it("slows uphill and gains speed downhill", () => {
+    const open = rectangle.slice(0, 3);
+    const flat = analyzeTrack(open, false, DEFAULT_CAR);
+    const uphill = analyzeTrack(withElevation(open, 30), false, DEFAULT_CAR);
+    const downhill = analyzeTrack(withElevation(open, -30), false, DEFAULT_CAR);
+
+    expect(uphill.lapTimeS).toBeGreaterThan(flat.lapTimeS);
+    expect(downhill.lapTimeS).toBeLessThan(flat.lapTimeS);
+  });
+
+  it("keeps lateral acceleration inside the tyre model cap", () => {
+    const analysis = analyzeTrack(tightCircle, true, DEFAULT_CAR);
+
+    expect(analysis.maxLateralG).toBeGreaterThan(0);
+    expect(analysis.maxLateralG).toBeLessThanOrEqual(6 + 1e-6);
+  });
+
+  it("rotates lap telemetry to the start line without a seam", () => {
+    const base = analyzeTrack(rectangle, true, DEFAULT_CAR);
+    const length = base.profile.lengthM;
+    const startS = length * 0.37;
+    const analysis = analyzeTrack(rectangle, true, DEFAULT_CAR, { startS });
+
+    expect(analysis.lapOriginS).toBeCloseTo(startS, 6);
+    expect(analysis.lapStations[0].s).toBe(0);
+    expect(analysis.lapStations[analysis.lapStations.length - 1].s).toBeCloseTo(
+      length,
+      6,
+    );
+    for (let i = 1; i < analysis.lapStations.length; i++) {
+      expect(analysis.lapStations[i].s).toBeGreaterThan(
+        analysis.lapStations[i - 1].s,
+      );
+    }
+
+    // Flying lap: the lap starts and ends with the same speed, and every
+    // rotated station keeps the speed of the absolute station it came from.
+    const last = analysis.lapSpeedKph.length - 1;
+    expect(analysis.lapSpeedKph[last]).toBeCloseTo(analysis.lapSpeedKph[0], 9);
+    expect(analysis.lapThrottle[last]).toBeCloseTo(analysis.lapThrottle[0], 9);
+    const speedByLatLon = new Map(
+      base.profile.stations.map((station, i) => [
+        `${station.lat},${station.lon}`,
+        base.speedKph[i],
+      ]),
+    );
+    analysis.lapStations.forEach((station, i) => {
+      if (i === 0 || i === last) return;
+      const expected = speedByLatLon.get(`${station.lat},${station.lon}`);
+      if (expected !== undefined) {
+        expect(analysis.lapSpeedKph[i]).toBeCloseTo(expected, 9);
+      }
+    });
+
+    // Absolute arrays stay aligned with profile stations for the map.
+    expect(analysis.speedKph).toEqual(base.speedKph);
+    expect(analysis.profile.stations[0].s).toBe(0);
+
+    // Detected corners are ordered from the start line onwards.
+    const lapApex = analysis.corners.map((corner) =>
+      lapDistanceS(corner.apexS, startS, length),
+    );
+    const sorted = [...lapApex].sort((a, b) => a - b);
+    expect(lapApex).toEqual(sorted);
+  });
+
+  it("leaves lap telemetry unrotated without a start line", () => {
+    const analysis = analyzeTrack(rectangle, true, DEFAULT_CAR);
+
+    expect(analysis.lapOriginS).toBe(0);
+    expect(analysis.lapStations.map((s) => s.s)).toEqual(
+      analysis.profile.stations.map((s) => s.s),
+    );
+    expect(analysis.lapSpeedKph).toEqual(analysis.speedKph);
+  });
+
+  it("ignores the start line on an open run", () => {
+    const analysis = analyzeTrack(rectangle.slice(0, 3), false, DEFAULT_CAR, {
+      startS: 500,
+    });
+
+    expect(analysis.lapOriginS).toBe(0);
+    expect(analysis.lapStations).toBe(analysis.profile.stations);
+    expect(analysis.lapSpeedKph).toBe(analysis.speedKph);
+  });
+
+  it("wraps distances between absolute and lap coordinates", () => {
+    expect(lapDistanceS(900, 200, 1000)).toBe(700);
+    expect(lapDistanceS(100, 200, 1000)).toBe(900);
+    expect(lapDistanceS(200, 200, 1000)).toBe(0);
+    expect(absoluteDistanceS(700, 200, 1000)).toBe(900);
+    expect(absoluteDistanceS(900, 200, 1000)).toBe(100);
+    expect(lapDistanceS(50, 0, 0)).toBe(50);
   });
 
   it("keeps one sample per station on an open run", () => {

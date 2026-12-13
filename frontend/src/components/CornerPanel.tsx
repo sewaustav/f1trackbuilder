@@ -134,7 +134,7 @@ export function CornerPanel({ listsCollapsed }: CornerPanelProps) {
                       T{corner.number}
                       {corner.name ? ` · ${corner.name}` : ""}
                     </b>
-                    <span className="kerb-side">{Math.round(corner.apexS)} м</span>
+                    <span className="kerb-side">{Math.round(corner.lapApexS)} м</span>
                     <button
                       type="button"
                       className="kerb-delete"

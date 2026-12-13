@@ -4,9 +4,11 @@ import { buildDisplayCorners } from "./corners";
 import type { TrackAnalysis } from "./analyze";
 import type { CornerMarker } from "../model/types";
 
-function analysis(): TrackAnalysis {
+function analysis(overrides: Record<string, unknown> = {}): TrackAnalysis {
   return {
+    lapOriginS: 0,
     profile: {
+      lengthM: 400,
       stations: [
         { lat: 0, lon: 0, s: 0 },
         { lat: 0, lon: 0.001, s: 100 },
@@ -14,6 +16,7 @@ function analysis(): TrackAnalysis {
         { lat: 0, lon: 0.003, s: 300 },
       ],
     },
+    ...overrides,
     corners: [
       {
         startS: 80,
@@ -81,5 +84,20 @@ describe("buildDisplayCorners", () => {
     expect(corners.map((corner) => corner.id)).toEqual(["early", "late"]);
     expect(corners[0].number).toBe("1");
     expect(corners[1].number).toBe("10");
+  });
+
+  it("measures apex distances from the start line and sorts from there", () => {
+    const corners = buildDisplayCorners(analysis({ lapOriginS: 200 }), [
+      marker({ id: "before-start", lon: 0.001, number: "" }),
+      marker({ id: "after-start", lon: 0.003, number: "" }),
+    ]);
+
+    // Absolute 300 m is 100 m into the lap; absolute 100 m wraps to 300 m.
+    expect(corners.map((corner) => corner.id)).toEqual([
+      "after-start",
+      "before-start",
+    ]);
+    expect(corners.map((corner) => corner.lapApexS)).toEqual([100, 300]);
+    expect(corners.map((corner) => corner.number)).toEqual(["1", "2"]);
   });
 });

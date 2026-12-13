@@ -343,13 +343,20 @@ export function buildProfile(
         }
       } else {
         headingDeg = bearingDeg(samples[u], samples[next]);
-        const ds = edgeDistance(prev, next);
-        if (ds > 0.01) {
+        const span = edgeDistance(prev, next);
+        if (span > 0.01) {
           const hPrev = bearingDeg(samples[prev], samples[u]);
           const hNext = bearingDeg(samples[u], samples[next]);
           const dTheta = normalizeDeg(hNext - hPrev) * DEG;
-          curvature = dTheta / ds;
-          gradePct = ((stationEle[next] - stationEle[prev]) / ds) * 100;
+          // The chord directions are tangents at the span midpoints, so the
+          // turn happens over half of prev→next. Using the whole span would
+          // halve curvature and double every corner radius.
+          const arc =
+            (haversineM(samples[prev], samples[u]) +
+              haversineM(samples[u], samples[next])) *
+            0.5;
+          curvature = arc > 0.01 ? dTheta / arc : 0;
+          gradePct = ((stationEle[next] - stationEle[prev]) / span) * 100;
         }
       }
     }

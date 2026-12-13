@@ -12,7 +12,11 @@ import {
   type TrackSegment,
   type TrackStructure,
 } from "../model/types";
-import { buildProfile, type TrackProfile } from "./profile";
+import {
+  buildProfile,
+  type ProfileStation,
+  type TrackProfile,
+} from "./profile";
 import { buildKerbLimits, combineSideLimits } from "./kerbs";
 import { buildRunoffLimits } from "./runoffs";
 import { computeRacingLine, type RacingPoint } from "./racing";
@@ -29,7 +33,21 @@ const AIR_DENSITY = 1.225;
 const ROLLING_DECEL = 0.25;
 const MAX_LATERAL_G = 6;
 const TRACTION_DOWNFORCE_GAIN = 0.25;
-const BRAKE_DOWNFORCE_GAIN = 0.85;
+const BRAKE_DOWNFORCE_GAIN = 0.5;
+/** Crank power lost in the drivetrain before it reaches the tyres. */
+export const DRIVETRAIN_EFFICIENCY = 0.9;
+/**
+ * Peak braking is limited by the tyres and the driver, not by how much
+ * downforce the aero package can theoretically generate. Keeping the total
+ * below ~4.9g stops the high-speed braking zones from becoming unrealistically
+ * short.
+ */
+export const MAX_BRAKE_DECEL = 48;
+/**
+ * Tyre load sensitivity: lateral grip grows sub-linearly with vertical load.
+ * A value of 0.08 means doubling the load adds ~5.4% more grip instead of 100%.
+ */
+const TYRE_LOAD_SENSITIVITY = 0.08;
 
 export interface Corner {
   startS: number;
@@ -64,6 +82,22 @@ export interface TrackAnalysis {
   maxLateralG: number;
   /** detected corner zones with radius below 250 m */
   corners: Corner[];
+  /**
+   * Absolute profile distance of the lap origin (the start line) used to
+   * rotate the lap series below. Zero when no start is set or the track is
+   * open. `profile.stations`, `speedKph`, `throttle`, `brake`,
+   * `longAccelMS2`, `lineCurvature` and `line` stay aligned in absolute
+   * profile coordinates (map overlays depend on them); the `lap*` fields
+   * carry the same samples rotated so the lap starts at the start line.
+   */
+  lapOriginS: number;
+  /** stations in lap order; `s` is distance from the start line, 0..length */
+  lapStations: ProfileStation[];
+  lapSpeedKph: number[];
+  lapThrottle: number[];
+  lapBrake: number[];
+  lapLongAccelMS2: number[];
+  lapLineCurvature: number[];
   minRadiusM: number;
   warnings: TrackWarning[];
   crossings: TrackCrossing[];
@@ -98,6 +132,13 @@ export const EMPTY_ANALYSIS: TrackAnalysis = {
   avgSpeedKph: 0,
   maxLateralG: 0,
   corners: [],
+  lapOriginS: 0,
+  lapStations: [],
+  lapSpeedKph: [],
+  lapThrottle: [],
+  lapBrake: [],
+  lapLongAccelMS2: [],
+  lapLineCurvature: [],
   minRadiusM: Infinity,
   warnings: [],
   crossings: [],
@@ -131,7 +172,10 @@ export function downforceAccel(speed: number, car: CarParams): number {
 
 /** Power-limited longitudinal acceleration at a given speed (m/s²). */
 export function powerAccel(speed: number, car: CarParams): number {
-  const power = Math.max(0, num(car.powerKw, 750)) * 1000;
+  const power =
+    Math.max(0, num(car.powerKw, 750)) *
+    1000 *
+    DRIVETRAIN_EFFICIENCY;
   if (power <= 0) return 0;
   if (speed < 0.5) return Infinity;
   return power / (safeMass(car) * speed);
@@ -147,10 +191,16 @@ export function dragDecel(speed: number, car: CarParams): number {
 }
 
 /** Net longitudinal acceleration available from the engine at a given speed. */
-export function driveAccel(speed: number, car: CarParams): number {
+export function driveAccel(
+  speed: number,
+  car: CarParams,
+  gripFactor = 1,
+): number {
+  const factor = clampUnit(gripFactor);
   const traction =
-    Math.max(0, num(car.accel, DEFAULT_CAR.accel)) +
-    TRACTION_DOWNFORCE_GAIN * downforceAccel(speed, car);
+    factor *
+    (Math.max(0, num(car.accel, DEFAULT_CAR.accel)) +
+      TRACTION_DOWNFORCE_GAIN * downforceAccel(speed, car));
   return (
     Math.min(traction, powerAccel(speed, car)) -
     dragDecel(speed, car) -
@@ -159,58 +209,143 @@ export function driveAccel(speed: number, car: CarParams): number {
 }
 
 /** Braking deceleration: mechanical grip plus downforce-enhanced tyres and drag. */
-export function brakeDecel(speed: number, car: CarParams): number {
-  return (
-    Math.max(0, num(car.brake, DEFAULT_CAR.brake)) +
-    BRAKE_DOWNFORCE_GAIN * downforceAccel(speed, car) +
-    dragDecel(speed, car)
+export function brakeDecel(
+  speed: number,
+  car: CarParams,
+  gripFactor = 1,
+): number {
+  const factor = clampUnit(gripFactor);
+  const available =
+    factor *
+      (Math.max(0, num(car.brake, DEFAULT_CAR.brake)) +
+        BRAKE_DOWNFORCE_GAIN * downforceAccel(speed, car)) +
+    dragDecel(speed, car);
+  return Math.min(MAX_BRAKE_DECEL, available);
+}
+
+function clampUnit(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(0, Math.min(1, value));
+}
+
+/**
+ * Lateral acceleration available from the tyres. Gravity on a banked corner
+ * contributes sideways, while its normal component and downforce set the tyre
+ * load. Load sensitivity makes extra downforce useful but not unlimited.
+ *
+ * `gradePct` is the longitudinal slope in percent; it only changes the normal
+ * load through `cos(atan(grade))`.
+ */
+export function lateralGripAtSpeed(
+  speed: number,
+  car: CarParams,
+  bankingDeg = 0,
+  gradePct = 0,
+): number {
+  const slope = Number.isFinite(gradePct) ? gradePct / 100 : 0;
+  const gNormal = G / Math.sqrt(1 + slope * slope);
+  const normal = gNormal + downforceAccel(speed, car);
+  const loadFactor = Math.max(1e-6, normal / gNormal);
+  const mu =
+    Math.max(0, num(car.mu, DEFAULT_CAR.mu)) *
+    Math.pow(loadFactor, -TYRE_LOAD_SENSITIVITY);
+
+  return bankedLateralAccel(mu * normal, gNormal, mu, bankingDeg);
+}
+
+function bankedLateralAccel(
+  flatGrip: number,
+  gravity: number,
+  mu: number,
+  bankingDeg: number,
+): number {
+  const beta = Math.max(-45, Math.min(60, bankingDeg)) * DEG;
+  const tan = Math.tan(beta);
+  const denom = 1 - mu * tan;
+  if (denom < 0.15) return G * MAX_LATERAL_G;
+  return Math.min(
+    G * MAX_LATERAL_G,
+    Math.max(0, (flatGrip + gravity * tan) / denom),
   );
 }
 
 export function lateralAccelForBanking(bankingDeg: number, mu: number): number {
-  const grip = Number.isFinite(mu) ? mu : 1.6;
-  const beta = Math.max(-45, Math.min(60, bankingDeg)) * DEG;
-  const tan = Math.tan(beta);
-  const denom = 1 - grip * tan;
-  if (denom < 0.15) return G * MAX_LATERAL_G;
-  return Math.min(G * MAX_LATERAL_G, Math.max(0, (G * (grip + tan)) / denom));
+  const grip = Number.isFinite(mu) ? Math.max(0, mu) : 1.6;
+  return bankedLateralAccel(G * grip, G, grip, bankingDeg);
 }
 
 /**
- * Maximum cornering speed where downforce grows with speed:
- *   a_lat(v) = a_base + q·v²,   v² = R·a_lat(v)
- * The closed-form solution avoids iterating and correctly makes fast corners
- * effectively aero-limited instead of tyre-limited.
+ * Converts the geometric banking angle into the angle that helps the current
+ * turn. Positive `bankingDeg` lowers the right-hand edge, so it helps a
+ * right-hand (positive curvature) turn and hurts a left-hand one. A straight
+ * has no meaningful bank contribution.
+ */
+export function bankingForTurn(
+  bankingDeg: number,
+  curvature: number,
+): number {
+  if (
+    !Number.isFinite(bankingDeg) ||
+    !Number.isFinite(curvature) ||
+    Math.abs(curvature) < 1e-9
+  ) {
+    return 0;
+  }
+  return Math.sign(curvature) * bankingDeg;
+}
+
+/**
+ * Share of the longitudinal grip left while the car is using `lateralAccel`
+ * out of `lateralLimit` (a friction circle). At the cornering limit there is
+ * no grip left for acceleration or braking.
+ */
+export function tractionCircleFactor(
+  lateralAccel: number,
+  lateralLimit: number,
+): number {
+  if (
+    !Number.isFinite(lateralAccel) ||
+    !Number.isFinite(lateralLimit) ||
+    lateralLimit <= 0
+  ) {
+    return 1;
+  }
+  const ratio = Math.min(1, Math.abs(lateralAccel) / lateralLimit);
+  return Math.sqrt(Math.max(0, 1 - ratio * ratio));
+}
+
+/**
+ * Maximum cornering speed where grip and downforce both grow with speed.
+ * The equality `v²/R = a_lat(v)` is solved by bisection because the tyre load
+ * sensitivity makes the right-hand side non-quadratic.
  */
 export function cornerSpeed(
   curvature: number,
   bankingDeg: number,
   car: CarParams,
+  gradePct = 0,
 ): number {
   const radius = Math.max(4, 1 / Math.max(1e-7, Math.abs(curvature)));
-  const base = lateralAccelForBanking(bankingDeg, car.mu);
-  const q =
-    (0.5 *
-      AIR_DENSITY *
-      Math.max(0, num(car.downforce, DEFAULT_CAR.downforce))) /
-    safeMass(car);
   const vmax = Math.max(5, num(car.vmaxKph, DEFAULT_CAR.vmaxKph) / 3.6);
+  const bank = bankingForTurn(bankingDeg, curvature);
+  const demand = (speed: number) =>
+    (speed * speed) / radius;
 
-  let vSquared: number;
-  const denom = 1 - q * radius;
-  if (denom <= 0.02) {
-    vSquared = Infinity;
-  } else {
-    vSquared = (base * radius) / denom;
+  if (demand(vmax) <= lateralGripAtSpeed(vmax, car, bank, gradePct)) {
+    return vmax;
   }
 
-  // The tyre/aero package has a finite peak lateral load; do not let the
-  // quadratic downforce term run away in very fast corners.
-  if (q > 0 && base < G * MAX_LATERAL_G) {
-    vSquared = Math.min(vSquared, (G * MAX_LATERAL_G - base) / q);
+  let low = 0;
+  let high = vmax;
+  for (let i = 0; i < 32; i++) {
+    const mid = (low + high) * 0.5;
+    if (demand(mid) <= lateralGripAtSpeed(mid, car, bank, gradePct)) {
+      low = mid;
+    } else {
+      high = mid;
+    }
   }
-
-  return Math.min(vmax, Math.sqrt(Math.max(0, vSquared)));
+  return low;
 }
 
 function computeSpeeds(
@@ -228,6 +363,20 @@ function computeSpeeds(
   const v = new Array<number>(count);
   const dsEdge = new Array<number>(count);
 
+  const gripFactorAt = (index: number, speed: number): number => {
+    const station = stations[index];
+    const limit = lateralGripAtSpeed(
+      speed,
+      car,
+      bankingForTurn(station.bankingDeg, curvature[index]),
+      station.gradePct,
+    );
+    return tractionCircleFactor(
+      speed * speed * Math.abs(curvature[index]),
+      limit,
+    );
+  };
+
   for (let i = 0; i < count; i++) {
     if (i < count - 1) {
       dsEdge[i] = haversineM(stations[i], stations[i + 1]);
@@ -237,12 +386,18 @@ function computeSpeeds(
       dsEdge[i] = 0;
     }
 
-    v[i] = cornerSpeed(curvature[i], stations[i].bankingDeg, car);
+    v[i] = cornerSpeed(
+      curvature[i],
+      stations[i].bankingDeg,
+      car,
+      stations[i].gradePct,
+    );
   }
 
   const passes = closed ? 6 : 1;
   for (let pass = 0; pass < passes; pass++) {
-    // Forward: accelerate out of corners, including power fall-off with speed.
+    // Forward: accelerate out of corners, including power fall-off with speed
+    // and the grip left after the lateral load.
     for (let step = 0; step < count; step++) {
       if (!closed && step === 0) continue;
       const i = step;
@@ -253,12 +408,14 @@ function computeSpeeds(
       let candidate = v[prev];
       for (let k = 0; k < 3; k++) {
         const avg = (v[prev] + candidate) * 0.5;
-        const net = driveAccel(avg, car) - G * grade;
+        const net =
+          driveAccel(avg, car, gripFactorAt(i, avg)) - G * grade;
         candidate = Math.sqrt(Math.max(0, v[prev] * v[prev] + 2 * net * ds));
       }
       v[i] = Math.min(v[i], candidate, vmax);
     }
-    // Backward: brake into corners, downforce raising the braking limit.
+    // Backward: brake into corners, downforce raising the braking limit and
+    // lateral load taking grip away from the brakes.
     for (let step = count - 1; step >= 0; step--) {
       if (!closed && step === count - 1) continue;
       const i = step;
@@ -269,7 +426,10 @@ function computeSpeeds(
       let candidate = v[next];
       for (let k = 0; k < 3; k++) {
         const avg = (v[next] + candidate) * 0.5;
-        const brake = Math.max(0, brakeDecel(avg, car) + G * grade);
+        const brake = Math.max(
+          0,
+          brakeDecel(avg, car, gripFactorAt(i, avg)) + G * grade,
+        );
         candidate = Math.sqrt(v[next] * v[next] + 2 * brake * ds);
       }
       v[i] = Math.min(v[i], candidate, vmax);
@@ -291,6 +451,7 @@ function computeSpeeds(
 
 function computeTelemetry(
   profile: TrackProfile,
+  curvature: number[],
   speeds: number[],
   car: CarParams,
   closed: boolean,
@@ -305,7 +466,6 @@ function computeTelemetry(
     return { longAccelMS2, throttle, brake };
   }
 
-  const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
   const edges = closed ? count : count - 1;
 
   for (let i = 0; i < edges; i++) {
@@ -320,18 +480,43 @@ function computeTelemetry(
     longAccelMS2[i] = accel;
 
     // Split the observed longitudinal acceleration into pedal inputs. The
-    // rolling/drag losses are always present, so subtract them before scaling
-    // by the engine or brake capability at the current speed.
+    // rolling/drag losses and gravity on the grade are always present, so
+    // the driver must add (accel + resist) of engine force — or remove it
+    // with the brakes — before scaling by the engine or brake capability at
+    // the current speed. Lateral load takes the same grip away from the
+    // pedals as it does from the solver. Splitting on the sign of accel
+    // alone left a dead zone (both pedals zero) whenever the car lost speed
+    // slower than drag alone would decelerate it, e.g. power-limited
+    // uphill sections where the engine is at full throttle.
+    const lateralLimit = lateralGripAtSpeed(
+      avg,
+      car,
+      bankingForTurn(stations[i].bankingDeg, curvature[i] ?? 0),
+      stations[i].gradePct,
+    );
+    const gripFactor = tractionCircleFactor(
+      avg * avg * Math.abs(curvature[i] ?? 0),
+      lateralLimit,
+    );
     const losses = dragDecel(avg, car) + ROLLING_DECEL;
-    const engineAvail = Math.max(0.25, driveAccel(avg, car) + losses);
-    const brakeAvail = Math.max(0.25, brakeDecel(avg, car) - losses);
+    const engineAvail = Math.max(
+      0.25,
+      driveAccel(avg, car, gripFactor) + losses,
+    );
+    const brakeAvail = Math.max(
+      0.25,
+      brakeDecel(avg, car, gripFactor) - losses,
+    );
+    const slope = stations[i].gradePct / 100;
+    const gradeDecel = (G * slope) / Math.sqrt(1 + slope * slope);
+    const required = accel + losses + gradeDecel;
 
-    if (accel >= 0) {
-      throttle[i] = clamp01((accel + losses) / engineAvail);
+    if (required >= 0) {
+      throttle[i] = clampUnit(required / engineAvail);
       brake[i] = 0;
     } else {
       throttle[i] = 0;
-      brake[i] = clamp01((-accel - losses) / brakeAvail);
+      brake[i] = clampUnit(-required / brakeAvail);
     }
   }
 
@@ -397,6 +582,120 @@ function detectCorners(
   return corners;
 }
 
+/**
+ * Distance from the lap origin (start line) to an absolute profile distance,
+ * wrapped onto the lap. Returns the absolute distance clamped at 0 when the
+ * lap length is unknown.
+ */
+export function lapDistanceS(
+  absoluteS: number,
+  originS: number,
+  lengthM: number,
+): number {
+  if (!Number.isFinite(lengthM) || lengthM <= 0) return Math.max(0, absoluteS);
+  const origin =
+    originS >= 0 && originS < lengthM
+      ? originS
+      : ((originS % lengthM) + lengthM) % lengthM;
+  const d = absoluteS - origin;
+  if (d >= 0 && d < lengthM) return d;
+  return ((d % lengthM) + lengthM) % lengthM;
+}
+
+/** Inverse of {@link lapDistanceS}: absolute profile distance for a lap distance. */
+export function absoluteDistanceS(
+  lapS: number,
+  originS: number,
+  lengthM: number,
+): number {
+  if (!Number.isFinite(lengthM) || lengthM <= 0) return Math.max(0, lapS);
+  const origin =
+    originS >= 0 && originS < lengthM
+      ? originS
+      : ((originS % lengthM) + lengthM) % lengthM;
+  const lap =
+    lapS >= 0 && lapS < lengthM
+      ? lapS
+      : ((lapS % lengthM) + lengthM) % lengthM;
+  const v = origin + lap;
+  return v >= lengthM ? v - lengthM : v;
+}
+
+interface LapRotation {
+  stations: ProfileStation[];
+  arrays: number[][];
+}
+
+/**
+ * Rotates closed-lap stations and per-station series so the lap starts at the
+ * start line: a sample interpolated exactly at the origin opens and closes
+ * the series (s = 0 and s = length carry identical values, so a flying lap
+ * has no seam), followed by every station in lap order. Open tracks are
+ * returned unchanged.
+ */
+function rotateLapSeries(
+  profile: TrackProfile,
+  closed: boolean,
+  originS: number,
+  arrays: number[][],
+): LapRotation {
+  const stations = profile.stations;
+  const n = stations.length;
+  if (!closed || n < 2 || profile.lengthM <= 0) {
+    return { stations, arrays };
+  }
+
+  const length = profile.lengthM;
+  const count = n - 1;
+  const start = ((originS % length) + length) % length;
+
+  let k = 0;
+  while (k < count - 1 && stations[k + 1].s <= start) k++;
+  const a = stations[k];
+  const b = stations[k + 1];
+  const seg = b.s - a.s;
+  const t =
+    seg > 1e-9 ? Math.max(0, Math.min(1, (start - a.s) / seg)) : 0;
+  const lerp = (x: number, y: number) => x + (y - x) * t;
+  const curvature = lerp(a.curvature, b.curvature);
+  const startStation: ProfileStation = {
+    ...a,
+    s: 0,
+    lat: lerp(a.lat, b.lat),
+    lon: lerp(a.lon, b.lon),
+    terrain: lerp(a.terrain, b.terrain),
+    ele: lerp(a.ele, b.ele),
+    gradePct: lerp(a.gradePct, b.gradePct),
+    bankingDeg: lerp(a.bankingDeg, b.bankingDeg),
+    widthM: lerp(a.widthM, b.widthM),
+    curvature,
+    radiusM:
+      Math.abs(curvature) < 1e-7
+        ? 1e7
+        : Math.min(1 / Math.abs(curvature), 1e7),
+    controlIndex: t <= 0 ? a.controlIndex : null,
+  };
+  const startValues = arrays.map((arr) => lerp(arr[k] ?? 0, arr[k + 1] ?? arr[k] ?? 0));
+
+  const outStations: ProfileStation[] = [startStation];
+  const outArrays: number[][] = arrays.map((_, index) => [startValues[index]]);
+  for (let offset = 1; offset <= count; offset++) {
+    const j = (k + offset) % count;
+    const lapS = lapDistanceS(stations[j].s, start, length);
+    if (lapS <= 1e-6) continue;
+    outStations.push({ ...stations[j], s: lapS });
+    arrays.forEach((arr, index) => {
+      outArrays[index].push(arr[j] ?? 0);
+    });
+  }
+  outStations.push({ ...startStation, s: length });
+  arrays.forEach((_, index) => {
+    outArrays[index].push(startValues[index]);
+  });
+
+  return { stations: outStations, arrays: outArrays };
+}
+
 export function analyzeTrack(
   points: TrackPoint[],
   closed: boolean,
@@ -432,6 +731,7 @@ export function analyzeTrack(
   );
   const { longAccelMS2, throttle, brake } = computeTelemetry(
     profile,
+    lineCurvature,
     speeds,
     car,
     closed,
@@ -469,6 +769,16 @@ export function analyzeTrack(
   );
   warnings.push(...validateProfile(profile));
 
+  const lapOriginS =
+    closed && profile.lengthM > 0 ? origin % profile.lengthM : 0;
+  const lap = rotateLapSeries(profile, closed, origin, [
+    speedKph,
+    throttle,
+    brake,
+    longAccelMS2,
+    lineCurvature,
+  ]);
+
   return {
     profile,
     line,
@@ -486,6 +796,13 @@ export function analyzeTrack(
     avgSpeedKph: lapTimeS > 0 ? (profile.lengthM / lapTimeS) * 3.6 : 0,
     maxLateralG,
     corners,
+    lapOriginS,
+    lapStations: lap.stations,
+    lapSpeedKph: lap.arrays[0] ?? [],
+    lapThrottle: lap.arrays[1] ?? [],
+    lapBrake: lap.arrays[2] ?? [],
+    lapLongAccelMS2: lap.arrays[3] ?? [],
+    lapLineCurvature: lap.arrays[4] ?? [],
     minRadiusM: Number.isFinite(minRadiusM) ? minRadiusM : 0,
     warnings,
     crossings,

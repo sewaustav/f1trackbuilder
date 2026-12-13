@@ -36,7 +36,6 @@ interface TelemetrySample {
 interface TelemetryPanelProps {
   analysis: TrackAnalysis;
   closed: boolean;
-  startS: number | null;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -84,7 +83,7 @@ function MiniStat({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function TelemetryPanel({ analysis, closed, startS }: TelemetryPanelProps) {
+export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
   const closeTelemetry = useUiStore((s) => s.closeTelemetry);
   const manualCorners = useProjectStore((s) => s.corners);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -96,15 +95,25 @@ export function TelemetryPanel({ analysis, closed, startS }: TelemetryPanelProps
   const lengthM = Math.max(0, analysis.profile.lengthM);
   const stations = analysis.profile.stations;
 
+  // Lap series start at the start line (s = 0 there); on open tracks and
+  // older analyses without lap fields they fall back to absolute stations.
+  const lapStations =
+    analysis.lapStations && analysis.lapStations.length >= 2
+      ? analysis.lapStations
+      : stations;
+  const lapSpeed = analysis.lapSpeedKph?.length ? analysis.lapSpeedKph : analysis.speedKph;
+  const lapThrottle = analysis.lapThrottle?.length ? analysis.lapThrottle : analysis.throttle;
+  const lapBrake = analysis.lapBrake?.length ? analysis.lapBrake : analysis.brake;
+
   const series = useMemo<TelemetrySample[]>(
     () =>
-      stations.map((station, index) => ({
+      lapStations.map((station, index) => ({
         s: station.s,
-        speed: analysis.speedKph[index] ?? 0,
-        throttle: analysis.throttle[index] ?? 0,
-        brake: analysis.brake[index] ?? 0,
+        speed: lapSpeed[index] ?? 0,
+        throttle: lapThrottle[index] ?? 0,
+        brake: lapBrake[index] ?? 0,
       })),
-    [stations, analysis.speedKph, analysis.throttle, analysis.brake],
+    [lapStations, lapSpeed, lapThrottle, lapBrake],
   );
 
   const displayCorners = useMemo(
@@ -154,7 +163,7 @@ export function TelemetryPanel({ analysis, closed, startS }: TelemetryPanelProps
     setZoom(null);
     setHoverS(null);
     setBrush(null);
-  }, [lengthM]);
+  }, [lengthM, analysis.lapOriginS]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -275,7 +284,7 @@ export function TelemetryPanel({ analysis, closed, startS }: TelemetryPanelProps
   const laneGrid = [0, 1];
 
   const corners = displayCorners.filter(
-    (corner) => corner.apexS >= viewMin && corner.apexS <= viewMax,
+    (corner) => corner.lapApexS >= viewMin && corner.lapApexS <= viewMax,
   );
 
   return (
@@ -463,14 +472,14 @@ export function TelemetryPanel({ analysis, closed, startS }: TelemetryPanelProps
               {corners.map((corner, index) => (
                 <g key={corner.key}>
                   <line
-                    x1={x(corner.apexS)}
-                    x2={x(corner.apexS)}
+                    x1={x(corner.lapApexS)}
+                    x2={x(corner.lapApexS)}
                     y1={SPEED_TOP}
                     y2={BRAKE_BOTTOM}
                     className="telemetry-corner"
                   />
                   <text
-                    x={clamp(x(corner.apexS) + 3, PAD.left, W - PAD.right - 20)}
+                    x={clamp(x(corner.lapApexS) + 3, PAD.left, W - PAD.right - 20)}
                     y={SPEED_TOP + (index % 2 === 0 ? 10 : 21)}
                     className="telemetry-corner-label"
                   >
@@ -479,17 +488,17 @@ export function TelemetryPanel({ analysis, closed, startS }: TelemetryPanelProps
                 </g>
               ))}
 
-              {closed && startS !== null && startS >= viewMin && startS <= viewMax ? (
+              {closed && 0 >= viewMin && 0 <= viewMax ? (
                 <>
                   <line
-                    x1={x(startS)}
-                    x2={x(startS)}
+                    x1={x(0)}
+                    x2={x(0)}
                     y1={SPEED_TOP - 2}
                     y2={BRAKE_BOTTOM}
                     className="telemetry-sf"
                   />
                   <text
-                    x={clamp(x(startS) + 4, PAD.left, W - PAD.right - 26)}
+                    x={clamp(x(0) + 4, PAD.left, W - PAD.right - 26)}
                     y={H - PAD.bottom + 14}
                     className="telemetry-sf-label"
                   >
