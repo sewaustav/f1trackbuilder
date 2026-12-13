@@ -12,7 +12,11 @@ import {
   type TrackSegment,
   type TrackStructure,
 } from "../model/types";
-import { buildProfile, type TrackProfile } from "./profile";
+import {
+  buildProfile,
+  type ProfileStation,
+  type TrackProfile,
+} from "./profile";
 import { buildKerbLimits, combineSideLimits } from "./kerbs";
 import { buildRunoffLimits } from "./runoffs";
 import { computeRacingLine, type RacingPoint } from "./racing";
@@ -78,6 +82,22 @@ export interface TrackAnalysis {
   maxLateralG: number;
   /** detected corner zones with radius below 250 m */
   corners: Corner[];
+  /**
+   * Absolute profile distance of the lap origin (the start line) used to
+   * rotate the lap series below. Zero when no start is set or the track is
+   * open. `profile.stations`, `speedKph`, `throttle`, `brake`,
+   * `longAccelMS2`, `lineCurvature` and `line` stay aligned in absolute
+   * profile coordinates (map overlays depend on them); the `lap*` fields
+   * carry the same samples rotated so the lap starts at the start line.
+   */
+  lapOriginS: number;
+  /** stations in lap order; `s` is distance from the start line, 0..length */
+  lapStations: ProfileStation[];
+  lapSpeedKph: number[];
+  lapThrottle: number[];
+  lapBrake: number[];
+  lapLongAccelMS2: number[];
+  lapLineCurvature: number[];
   minRadiusM: number;
   warnings: TrackWarning[];
   crossings: TrackCrossing[];
@@ -112,6 +132,13 @@ export const EMPTY_ANALYSIS: TrackAnalysis = {
   avgSpeedKph: 0,
   maxLateralG: 0,
   corners: [],
+  lapOriginS: 0,
+  lapStations: [],
+  lapSpeedKph: [],
+  lapThrottle: [],
+  lapBrake: [],
+  lapLongAccelMS2: [],
+  lapLineCurvature: [],
   minRadiusM: Infinity,
   warnings: [],
   crossings: [],
@@ -547,6 +574,120 @@ function detectCorners(
   return corners;
 }
 
+/**
+ * Distance from the lap origin (start line) to an absolute profile distance,
+ * wrapped onto the lap. Returns the absolute distance clamped at 0 when the
+ * lap length is unknown.
+ */
+export function lapDistanceS(
+  absoluteS: number,
+  originS: number,
+  lengthM: number,
+): number {
+  if (!Number.isFinite(lengthM) || lengthM <= 0) return Math.max(0, absoluteS);
+  const origin =
+    originS >= 0 && originS < lengthM
+      ? originS
+      : ((originS % lengthM) + lengthM) % lengthM;
+  const d = absoluteS - origin;
+  if (d >= 0 && d < lengthM) return d;
+  return ((d % lengthM) + lengthM) % lengthM;
+}
+
+/** Inverse of {@link lapDistanceS}: absolute profile distance for a lap distance. */
+export function absoluteDistanceS(
+  lapS: number,
+  originS: number,
+  lengthM: number,
+): number {
+  if (!Number.isFinite(lengthM) || lengthM <= 0) return Math.max(0, lapS);
+  const origin =
+    originS >= 0 && originS < lengthM
+      ? originS
+      : ((originS % lengthM) + lengthM) % lengthM;
+  const lap =
+    lapS >= 0 && lapS < lengthM
+      ? lapS
+      : ((lapS % lengthM) + lengthM) % lengthM;
+  const v = origin + lap;
+  return v >= lengthM ? v - lengthM : v;
+}
+
+interface LapRotation {
+  stations: ProfileStation[];
+  arrays: number[][];
+}
+
+/**
+ * Rotates closed-lap stations and per-station series so the lap starts at the
+ * start line: a sample interpolated exactly at the origin opens and closes
+ * the series (s = 0 and s = length carry identical values, so a flying lap
+ * has no seam), followed by every station in lap order. Open tracks are
+ * returned unchanged.
+ */
+function rotateLapSeries(
+  profile: TrackProfile,
+  closed: boolean,
+  originS: number,
+  arrays: number[][],
+): LapRotation {
+  const stations = profile.stations;
+  const n = stations.length;
+  if (!closed || n < 2 || profile.lengthM <= 0) {
+    return { stations, arrays };
+  }
+
+  const length = profile.lengthM;
+  const count = n - 1;
+  const start = ((originS % length) + length) % length;
+
+  let k = 0;
+  while (k < count - 1 && stations[k + 1].s <= start) k++;
+  const a = stations[k];
+  const b = stations[k + 1];
+  const seg = b.s - a.s;
+  const t =
+    seg > 1e-9 ? Math.max(0, Math.min(1, (start - a.s) / seg)) : 0;
+  const lerp = (x: number, y: number) => x + (y - x) * t;
+  const curvature = lerp(a.curvature, b.curvature);
+  const startStation: ProfileStation = {
+    ...a,
+    s: 0,
+    lat: lerp(a.lat, b.lat),
+    lon: lerp(a.lon, b.lon),
+    terrain: lerp(a.terrain, b.terrain),
+    ele: lerp(a.ele, b.ele),
+    gradePct: lerp(a.gradePct, b.gradePct),
+    bankingDeg: lerp(a.bankingDeg, b.bankingDeg),
+    widthM: lerp(a.widthM, b.widthM),
+    curvature,
+    radiusM:
+      Math.abs(curvature) < 1e-7
+        ? 1e7
+        : Math.min(1 / Math.abs(curvature), 1e7),
+    controlIndex: t <= 0 ? a.controlIndex : null,
+  };
+  const startValues = arrays.map((arr) => lerp(arr[k] ?? 0, arr[k + 1] ?? arr[k] ?? 0));
+
+  const outStations: ProfileStation[] = [startStation];
+  const outArrays: number[][] = arrays.map((_, index) => [startValues[index]]);
+  for (let offset = 1; offset <= count; offset++) {
+    const j = (k + offset) % count;
+    const lapS = lapDistanceS(stations[j].s, start, length);
+    if (lapS <= 1e-6) continue;
+    outStations.push({ ...stations[j], s: lapS });
+    arrays.forEach((arr, index) => {
+      outArrays[index].push(arr[j] ?? 0);
+    });
+  }
+  outStations.push({ ...startStation, s: length });
+  arrays.forEach((_, index) => {
+    outArrays[index].push(startValues[index]);
+  });
+
+  return { stations: outStations, arrays: outArrays };
+}
+
 export function analyzeTrack(
   points: TrackPoint[],
   closed: boolean,
@@ -620,6 +761,16 @@ export function analyzeTrack(
   );
   warnings.push(...validateProfile(profile));
 
+  const lapOriginS =
+    closed && profile.lengthM > 0 ? origin % profile.lengthM : 0;
+  const lap = rotateLapSeries(profile, closed, origin, [
+    speedKph,
+    throttle,
+    brake,
+    longAccelMS2,
+    lineCurvature,
+  ]);
+
   return {
     profile,
     line,
@@ -637,6 +788,13 @@ export function analyzeTrack(
     avgSpeedKph: lapTimeS > 0 ? (profile.lengthM / lapTimeS) * 3.6 : 0,
     maxLateralG,
     corners,
+    lapOriginS,
+    lapStations: lap.stations,
+    lapSpeedKph: lap.arrays[0] ?? [],
+    lapThrottle: lap.arrays[1] ?? [],
+    lapBrake: lap.arrays[2] ?? [],
+    lapLongAccelMS2: lap.arrays[3] ?? [],
+    lapLineCurvature: lap.arrays[4] ?? [],
     minRadiusM: Number.isFinite(minRadiusM) ? minRadiusM : 0,
     warnings,
     crossings,

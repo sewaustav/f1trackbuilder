@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { analyzeTrack, EMPTY_ANALYSIS } from "./analyze";
+import {
+  absoluteDistanceS,
+  analyzeTrack,
+  EMPTY_ANALYSIS,
+  lapDistanceS,
+} from "./analyze";
 import {
   DEFAULT_CAR,
   DEFAULT_LINE_SETTINGS,
@@ -172,6 +177,84 @@ describe("analyzeTrack", () => {
 
     expect(analysis.maxLateralG).toBeGreaterThan(0);
     expect(analysis.maxLateralG).toBeLessThanOrEqual(6 + 1e-6);
+  });
+
+  it("rotates lap telemetry to the start line without a seam", () => {
+    const base = analyzeTrack(rectangle, true, DEFAULT_CAR);
+    const length = base.profile.lengthM;
+    const startS = length * 0.37;
+    const analysis = analyzeTrack(rectangle, true, DEFAULT_CAR, { startS });
+
+    expect(analysis.lapOriginS).toBeCloseTo(startS, 6);
+    expect(analysis.lapStations[0].s).toBe(0);
+    expect(analysis.lapStations[analysis.lapStations.length - 1].s).toBeCloseTo(
+      length,
+      6,
+    );
+    for (let i = 1; i < analysis.lapStations.length; i++) {
+      expect(analysis.lapStations[i].s).toBeGreaterThan(
+        analysis.lapStations[i - 1].s,
+      );
+    }
+
+    // Flying lap: the lap starts and ends with the same speed, and every
+    // rotated station keeps the speed of the absolute station it came from.
+    const last = analysis.lapSpeedKph.length - 1;
+    expect(analysis.lapSpeedKph[last]).toBeCloseTo(analysis.lapSpeedKph[0], 9);
+    expect(analysis.lapThrottle[last]).toBeCloseTo(analysis.lapThrottle[0], 9);
+    const speedByLatLon = new Map(
+      base.profile.stations.map((station, i) => [
+        `${station.lat},${station.lon}`,
+        base.speedKph[i],
+      ]),
+    );
+    analysis.lapStations.forEach((station, i) => {
+      if (i === 0 || i === last) return;
+      const expected = speedByLatLon.get(`${station.lat},${station.lon}`);
+      if (expected !== undefined) {
+        expect(analysis.lapSpeedKph[i]).toBeCloseTo(expected, 9);
+      }
+    });
+
+    // Absolute arrays stay aligned with profile stations for the map.
+    expect(analysis.speedKph).toEqual(base.speedKph);
+    expect(analysis.profile.stations[0].s).toBe(0);
+
+    // Detected corners are ordered from the start line onwards.
+    const lapApex = analysis.corners.map((corner) =>
+      lapDistanceS(corner.apexS, startS, length),
+    );
+    const sorted = [...lapApex].sort((a, b) => a - b);
+    expect(lapApex).toEqual(sorted);
+  });
+
+  it("leaves lap telemetry unrotated without a start line", () => {
+    const analysis = analyzeTrack(rectangle, true, DEFAULT_CAR);
+
+    expect(analysis.lapOriginS).toBe(0);
+    expect(analysis.lapStations.map((s) => s.s)).toEqual(
+      analysis.profile.stations.map((s) => s.s),
+    );
+    expect(analysis.lapSpeedKph).toEqual(analysis.speedKph);
+  });
+
+  it("ignores the start line on an open run", () => {
+    const analysis = analyzeTrack(rectangle.slice(0, 3), false, DEFAULT_CAR, {
+      startS: 500,
+    });
+
+    expect(analysis.lapOriginS).toBe(0);
+    expect(analysis.lapStations).toBe(analysis.profile.stations);
+    expect(analysis.lapSpeedKph).toBe(analysis.speedKph);
+  });
+
+  it("wraps distances between absolute and lap coordinates", () => {
+    expect(lapDistanceS(900, 200, 1000)).toBe(700);
+    expect(lapDistanceS(100, 200, 1000)).toBe(900);
+    expect(lapDistanceS(200, 200, 1000)).toBe(0);
+    expect(absoluteDistanceS(700, 200, 1000)).toBe(900);
+    expect(absoluteDistanceS(900, 200, 1000)).toBe(100);
+    expect(lapDistanceS(50, 0, 0)).toBe(50);
   });
 
   it("keeps one sample per station on an open run", () => {

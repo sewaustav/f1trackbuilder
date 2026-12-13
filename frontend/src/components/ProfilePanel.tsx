@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { absoluteDistanceS } from "../analysis/analyze";
 import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
 import type { TrackProfile } from "../analysis/profile";
 import { terrainSignature } from "../analysis/terrain";
@@ -106,6 +107,18 @@ export function ProfilePanel() {
   const handleHoverS = (s: number | null) => {
     const station = s === null ? null : stationAtS(profile.stations, s);
     setProfileHover(station ? { lat: station.lat, lon: station.lon } : null);
+  };
+
+  // The speed chart is drawn from the start line, so its hover distance is a
+  // lap distance; convert it back to absolute profile distance for the map.
+  const handleHoverLapS = (lapS: number | null) => {
+    if (lapS === null || !closed) {
+      handleHoverS(lapS);
+      return;
+    }
+    handleHoverS(
+      absoluteDistanceS(lapS, analysis.lapOriginS ?? 0, profile.lengthM),
+    );
   };
 
   const addProfileNode = (
@@ -332,9 +345,15 @@ export function ProfilePanel() {
           />
           <ProfileChart
             title="Скорость"
-            stations={profile.stations.map((s, i) => ({
+            stations={(closed && analysis.lapStations?.length
+              ? analysis.lapStations
+              : profile.stations
+            ).map((s, i) => ({
               s: s.s,
-              value: analysis.speedKph[i] ?? 0,
+              value:
+                (closed && analysis.lapSpeedKph?.length
+                  ? analysis.lapSpeedKph
+                  : analysis.speedKph)[i] ?? 0,
             }))}
             nodes={[]}
             selectedNodeId={null}
@@ -343,13 +362,13 @@ export function ProfilePanel() {
             max={sMax}
             unit="км/ч"
             digits={0}
-            markS={closed ? startS : null}
+            markS={closed ? 0 : null}
             onExpand={openTelemetry}
             expandTitle="Открыть подробную телеметрию"
             onSelectNode={() => undefined}
             onNodeDragStart={() => undefined}
             onNodeDrag={() => undefined}
-            onHoverS={handleHoverS}
+            onHoverS={handleHoverLapS}
           />
         </div>
       ) : (
@@ -358,7 +377,7 @@ export function ProfilePanel() {
         </div>
       )}
       {telemetryOpen && hasTrack ? (
-        <TelemetryPanel analysis={analysis} closed={closed} startS={startS} />
+        <TelemetryPanel analysis={analysis} closed={closed} />
       ) : null}
     </section>
   );
