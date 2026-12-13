@@ -480,9 +480,14 @@ function computeTelemetry(
     longAccelMS2[i] = accel;
 
     // Split the observed longitudinal acceleration into pedal inputs. The
-    // rolling/drag losses are always present, so subtract them before scaling
-    // by the engine or brake capability at the current speed. Lateral load
-    // takes the same grip away from the pedals as it does from the solver.
+    // rolling/drag losses and gravity on the grade are always present, so
+    // the driver must add (accel + resist) of engine force — or remove it
+    // with the brakes — before scaling by the engine or brake capability at
+    // the current speed. Lateral load takes the same grip away from the
+    // pedals as it does from the solver. Splitting on the sign of accel
+    // alone left a dead zone (both pedals zero) whenever the car lost speed
+    // slower than drag alone would decelerate it, e.g. power-limited
+    // uphill sections where the engine is at full throttle.
     const lateralLimit = lateralGripAtSpeed(
       avg,
       car,
@@ -502,13 +507,16 @@ function computeTelemetry(
       0.25,
       brakeDecel(avg, car, gripFactor) - losses,
     );
+    const slope = stations[i].gradePct / 100;
+    const gradeDecel = (G * slope) / Math.sqrt(1 + slope * slope);
+    const required = accel + losses + gradeDecel;
 
-    if (accel >= 0) {
-      throttle[i] = clampUnit((accel + losses) / engineAvail);
+    if (required >= 0) {
+      throttle[i] = clampUnit(required / engineAvail);
       brake[i] = 0;
     } else {
       throttle[i] = 0;
-      brake[i] = clampUnit((-accel - losses) / brakeAvail);
+      brake[i] = clampUnit(-required / brakeAvail);
     }
   }
 

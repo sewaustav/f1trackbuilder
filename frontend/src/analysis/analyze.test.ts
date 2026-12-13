@@ -137,6 +137,52 @@ describe("analyzeTrack", () => {
     });
   });
 
+  it("keeps full throttle on a power-limited uphill while speed falls", () => {
+    // Long straight climbing ~8%: at high speed the engine cannot hold
+    // speed against drag plus gravity, so longitudinal accel is negative,
+    // but the driver is still flat out. The pedal split must attribute
+    // accel + (drag + rolling + grade) to the engine instead of reporting
+    // throttle = brake = 0.
+    const uphill = Array.from({ length: 6 }, (_, i) => ({
+      ...point(`u${i}`, 47.57, 19.04 + i * 0.01),
+      eleMode: "manual" as const,
+      eleManual: i * 60,
+    }));
+    const analysis = analyzeTrack(uphill, false, car({ powerKw: 180 }));
+    const n = analysis.speedKph.length;
+
+    let decelStations = 0;
+    for (let i = 0; i < n - 1; i++) {
+      if (analysis.longAccelMS2[i] < -0.2) {
+        decelStations++;
+        expect(analysis.brake[i]).toBe(0);
+        expect(analysis.throttle[i]).toBeGreaterThanOrEqual(0.95);
+      }
+      expect(analysis.throttle[i] * analysis.brake[i]).toBe(0);
+    }
+    expect(decelStations).toBeGreaterThan(3);
+  });
+
+  it("has no dead zone between the pedals on a downhill straight", () => {
+    const downhill = Array.from({ length: 6 }, (_, i) => ({
+      ...point(`d${i}`, 47.57, 19.04 + i * 0.01),
+      eleMode: "manual" as const,
+      eleManual: -i * 60,
+    }));
+    const analysis = analyzeTrack(downhill, false, car({ powerKw: 180 }));
+    const n = analysis.speedKph.length;
+
+    for (let i = 0; i < n - 1; i++) {
+      if (Math.abs(analysis.longAccelMS2[i]) > 0.2) {
+        expect(analysis.throttle[i] + analysis.brake[i]).toBeGreaterThan(0);
+      }
+      expect(analysis.throttle[i]).toBeGreaterThanOrEqual(0);
+      expect(analysis.throttle[i]).toBeLessThanOrEqual(1);
+      expect(analysis.brake[i]).toBeGreaterThanOrEqual(0);
+      expect(analysis.brake[i]).toBeLessThanOrEqual(1);
+    }
+  });
+
   it("laps faster with more grip, braking and acceleration", () => {
     const base = analyzeTrack(tightCircle, true, DEFAULT_CAR);
     const faster = analyzeTrack(
