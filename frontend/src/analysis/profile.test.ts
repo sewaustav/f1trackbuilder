@@ -64,3 +64,25 @@ describe("buildProfile segment overrides", () => {
     }
   });
 });
+
+describe("buildProfile curvature", () => {
+  it("reports the true radius of a circle", () => {
+    const radiusM = 60;
+    const lat = 47.57;
+    const lon = 19.04;
+    const dLat = radiusM / 111_320;
+    const dLon = radiusM / (111_320 * Math.cos((lat * Math.PI) / 180));
+    const circle = Array.from({ length: 24 }, (_, index) => {
+      const angle = (index / 24) * Math.PI * 2;
+      return point(
+        `c${index}`,
+        lat + Math.sin(angle) * dLat,
+        lon + Math.cos(angle) * dLon,
+      );
+    });
+
+    const profile = buildProfile(circle, true, []);
+    const error = Math.abs(profile.stations[10].radiusM - radiusM) / radiusM;
+    expect(error).toBeLessThan(0.03);
+  });
+});

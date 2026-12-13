@@ -326,7 +326,11 @@ export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
       dNext += haversineM(points[jNext], points[j]);
       jNext = j;
     }
-    const arc = dPrev + dNext;
+    // Chord directions are tangents at the midpoints of the two spans, so the
+    // turn happens over half of the fore/aft distance. Dividing by the full
+    // span would under-report curvature by a factor of two and make every
+    // corner look twice as wide as it really is.
+    const arc = (dPrev + dNext) * 0.5;
     if (arc < 0.05) continue;
     const dTheta =
       ((bearingDeg(points[i], points[jNext]) -
