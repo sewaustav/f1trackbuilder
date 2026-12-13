@@ -299,45 +299,77 @@ function offsetLatLon(st: ProfileStation, offsetM: number): LatLon {
   return { lat, lon };
 }
 
+/**
+ * Window used to measure a corner for the speed solver. Sparse control data
+ * makes Catmull-Rom concentrate the whole turn into a short kink at each
+ * vertex even when the intended corner is a wide arc. Expanding the window
+ * until it has swept a meaningful angle recovers the corner's average radius,
+ * while a genuinely tight hairpin still reaches that angle within a short arc
+ * and keeps its radius.
+ */
+const CURVATURE_TARGET_TURN_DEG = 90;
+const CURVATURE_MAX_WINDOW_M = 40;
+
 /** Signed curvature (1/m) for a polyline sampled from the track. */
 export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
   const n = points.length;
   if (n === 0) return [];
   const count = closed && n > 1 ? n - 1 : n;
   const curv = new Array<number>(n).fill(0);
-  // Look a few metres fore/aft so that sample-rate noise and lateral offsets do
-  // not create imaginary 1 m radius spikes in the speed solver.
-  const lookM = 4;
+
+  const stepBack = (j: number) =>
+    closed ? (j - 1 + count) % count : Math.max(0, j - 1);
+  const stepForward = (j: number) =>
+    closed ? (j + 1) % count : Math.min(count - 1, j + 1);
+  const turnAt = (prev: number, i: number, next: number) =>
+    ((bearingDeg(points[i], points[next]) -
+      bearingDeg(points[prev], points[i]) +
+      540) %
+      360) -
+    180;
 
   for (let i = 0; i < count; i++) {
     let jPrev = i;
-    let dPrev = 0;
-    while (dPrev < lookM) {
-      const j = closed ? (jPrev - 1 + count) % count : Math.max(0, jPrev - 1);
-      if (j === jPrev) break;
-      dPrev += haversineM(points[jPrev], points[j]);
-      jPrev = j;
-    }
     let jNext = i;
+    let dPrev = 0;
     let dNext = 0;
-    while (dNext < lookM) {
-      const j = closed ? (jNext + 1) % count : Math.min(count - 1, jNext + 1);
-      if (j === jNext) break;
-      dNext += haversineM(points[jNext], points[j]);
-      jNext = j;
+    let dTheta = 0;
+
+    for (let guard = 0; guard < count; guard++) {
+      const arc = (dPrev + dNext) * 0.5;
+      if (
+        dPrev > 0 &&
+        dNext > 0 &&
+        (Math.abs(dTheta) >= CURVATURE_TARGET_TURN_DEG ||
+          arc >= CURVATURE_MAX_WINDOW_M)
+      ) {
+        break;
+      }
+
+      const prevIndex = stepBack(jPrev);
+      const nextIndex = stepForward(jNext);
+      const canPrev =
+        prevIndex !== jPrev && !(dNext > 0 && prevIndex === jNext);
+      const canNext =
+        nextIndex !== jNext && !(dPrev > 0 && nextIndex === jPrev);
+      if (!canPrev && !canNext) break;
+
+      // Grow both sides evenly so the measured tangent sits at the station
+      // instead of drifting toward one edge of the corner.
+      if (canPrev && (!canNext || dPrev <= dNext)) {
+        dPrev += haversineM(points[jPrev], points[prevIndex]);
+        jPrev = prevIndex;
+      } else {
+        dNext += haversineM(points[jNext], points[nextIndex]);
+        jNext = nextIndex;
+      }
+      dTheta = turnAt(jPrev, i, jNext);
     }
+
     // Chord directions are tangents at the midpoints of the two spans, so the
-    // turn happens over half of the fore/aft distance. Dividing by the full
-    // span would under-report curvature by a factor of two and make every
-    // corner look twice as wide as it really is.
+    // turn happens over half of the fore/aft distance.
     const arc = (dPrev + dNext) * 0.5;
     if (arc < 0.05) continue;
-    const dTheta =
-      ((bearingDeg(points[i], points[jNext]) -
-        bearingDeg(points[jPrev], points[i]) +
-        540) %
-        360) -
-      180;
     curv[i] = (dTheta * DEG) / arc;
   }
   for (let i = count; i < n; i++) curv[i] = curv[i - count];
