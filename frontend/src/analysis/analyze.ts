@@ -30,6 +30,11 @@ const ROLLING_DECEL = 0.25;
 const MAX_LATERAL_G = 6;
 const TRACTION_DOWNFORCE_GAIN = 0.25;
 const BRAKE_DOWNFORCE_GAIN = 0.85;
+/**
+ * Tyre load sensitivity: lateral grip grows sub-linearly with vertical load.
+ * A value of 0.08 means doubling the load adds ~5.4% more grip instead of 100%.
+ */
+const TYRE_LOAD_SENSITIVITY = 0.08;
 
 export interface Corner {
   startS: number;
@@ -147,10 +152,16 @@ export function dragDecel(speed: number, car: CarParams): number {
 }
 
 /** Net longitudinal acceleration available from the engine at a given speed. */
-export function driveAccel(speed: number, car: CarParams): number {
+export function driveAccel(
+  speed: number,
+  car: CarParams,
+  gripFactor = 1,
+): number {
+  const factor = clampUnit(gripFactor);
   const traction =
-    Math.max(0, num(car.accel, DEFAULT_CAR.accel)) +
-    TRACTION_DOWNFORCE_GAIN * downforceAccel(speed, car);
+    factor *
+    (Math.max(0, num(car.accel, DEFAULT_CAR.accel)) +
+      TRACTION_DOWNFORCE_GAIN * downforceAccel(speed, car));
   return (
     Math.min(traction, powerAccel(speed, car)) -
     dragDecel(speed, car) -
@@ -159,58 +170,122 @@ export function driveAccel(speed: number, car: CarParams): number {
 }
 
 /** Braking deceleration: mechanical grip plus downforce-enhanced tyres and drag. */
-export function brakeDecel(speed: number, car: CarParams): number {
+export function brakeDecel(
+  speed: number,
+  car: CarParams,
+  gripFactor = 1,
+): number {
+  const factor = clampUnit(gripFactor);
   return (
-    Math.max(0, num(car.brake, DEFAULT_CAR.brake)) +
-    BRAKE_DOWNFORCE_GAIN * downforceAccel(speed, car) +
+    factor *
+      (Math.max(0, num(car.brake, DEFAULT_CAR.brake)) +
+        BRAKE_DOWNFORCE_GAIN * downforceAccel(speed, car)) +
     dragDecel(speed, car)
   );
 }
 
-export function lateralAccelForBanking(bankingDeg: number, mu: number): number {
-  const grip = Number.isFinite(mu) ? mu : 1.6;
-  const beta = Math.max(-45, Math.min(60, bankingDeg)) * DEG;
-  const tan = Math.tan(beta);
-  const denom = 1 - grip * tan;
-  if (denom < 0.15) return G * MAX_LATERAL_G;
-  return Math.min(G * MAX_LATERAL_G, Math.max(0, (G * (grip + tan)) / denom));
+function clampUnit(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(0, Math.min(1, value));
 }
 
 /**
- * Maximum cornering speed where downforce grows with speed:
- *   a_lat(v) = a_base + q·v²,   v² = R·a_lat(v)
- * The closed-form solution avoids iterating and correctly makes fast corners
- * effectively aero-limited instead of tyre-limited.
+ * Lateral acceleration available from the tyres. Gravity on a banked corner
+ * contributes sideways, while its normal component and downforce set the tyre
+ * load. Load sensitivity makes extra downforce useful but not unlimited.
+ *
+ * `gradePct` is the longitudinal slope in percent; it only changes the normal
+ * load through `cos(atan(grade))`.
+ */
+export function lateralGripAtSpeed(
+  speed: number,
+  car: CarParams,
+  bankingDeg = 0,
+  gradePct = 0,
+): number {
+  const slope = Number.isFinite(gradePct) ? gradePct / 100 : 0;
+  const gNormal = G / Math.sqrt(1 + slope * slope);
+  const normal = gNormal + downforceAccel(speed, car);
+  const loadFactor = Math.max(1e-6, normal / gNormal);
+  const mu =
+    Math.max(0, num(car.mu, DEFAULT_CAR.mu)) *
+    Math.pow(loadFactor, -TYRE_LOAD_SENSITIVITY);
+
+  return bankedLateralAccel(mu * normal, gNormal, mu, bankingDeg);
+}
+
+function bankedLateralAccel(
+  flatGrip: number,
+  gravity: number,
+  mu: number,
+  bankingDeg: number,
+): number {
+  const beta = Math.max(-45, Math.min(60, bankingDeg)) * DEG;
+  const tan = Math.tan(beta);
+  const denom = 1 - mu * tan;
+  if (denom < 0.15) return G * MAX_LATERAL_G;
+  return Math.min(
+    G * MAX_LATERAL_G,
+    Math.max(0, (flatGrip + gravity * tan) / denom),
+  );
+}
+
+export function lateralAccelForBanking(bankingDeg: number, mu: number): number {
+  const grip = Number.isFinite(mu) ? Math.max(0, mu) : 1.6;
+  return bankedLateralAccel(G * grip, G, grip, bankingDeg);
+}
+
+/**
+ * Share of the longitudinal grip left while the car is using `lateralAccel`
+ * out of `lateralLimit` (a friction circle). At the cornering limit there is
+ * no grip left for acceleration or braking.
+ */
+export function tractionCircleFactor(
+  lateralAccel: number,
+  lateralLimit: number,
+): number {
+  if (
+    !Number.isFinite(lateralAccel) ||
+    !Number.isFinite(lateralLimit) ||
+    lateralLimit <= 0
+  ) {
+    return 1;
+  }
+  const ratio = Math.min(1, Math.abs(lateralAccel) / lateralLimit);
+  return Math.sqrt(Math.max(0, 1 - ratio * ratio));
+}
+
+/**
+ * Maximum cornering speed where grip and downforce both grow with speed.
+ * The equality `v²/R = a_lat(v)` is solved by bisection because the tyre load
+ * sensitivity makes the right-hand side non-quadratic.
  */
 export function cornerSpeed(
   curvature: number,
   bankingDeg: number,
   car: CarParams,
+  gradePct = 0,
 ): number {
   const radius = Math.max(4, 1 / Math.max(1e-7, Math.abs(curvature)));
-  const base = lateralAccelForBanking(bankingDeg, car.mu);
-  const q =
-    (0.5 *
-      AIR_DENSITY *
-      Math.max(0, num(car.downforce, DEFAULT_CAR.downforce))) /
-    safeMass(car);
   const vmax = Math.max(5, num(car.vmaxKph, DEFAULT_CAR.vmaxKph) / 3.6);
+  const demand = (speed: number) =>
+    (speed * speed) / radius;
 
-  let vSquared: number;
-  const denom = 1 - q * radius;
-  if (denom <= 0.02) {
-    vSquared = Infinity;
-  } else {
-    vSquared = (base * radius) / denom;
+  if (demand(vmax) <= lateralGripAtSpeed(vmax, car, bankingDeg, gradePct)) {
+    return vmax;
   }
 
-  // The tyre/aero package has a finite peak lateral load; do not let the
-  // quadratic downforce term run away in very fast corners.
-  if (q > 0 && base < G * MAX_LATERAL_G) {
-    vSquared = Math.min(vSquared, (G * MAX_LATERAL_G - base) / q);
+  let low = 0;
+  let high = vmax;
+  for (let i = 0; i < 32; i++) {
+    const mid = (low + high) * 0.5;
+    if (demand(mid) <= lateralGripAtSpeed(mid, car, bankingDeg, gradePct)) {
+      low = mid;
+    } else {
+      high = mid;
+    }
   }
-
-  return Math.min(vmax, Math.sqrt(Math.max(0, vSquared)));
+  return low;
 }
 
 function computeSpeeds(
@@ -228,6 +303,20 @@ function computeSpeeds(
   const v = new Array<number>(count);
   const dsEdge = new Array<number>(count);
 
+  const gripFactorAt = (index: number, speed: number): number => {
+    const station = stations[index];
+    const limit = lateralGripAtSpeed(
+      speed,
+      car,
+      station.bankingDeg,
+      station.gradePct,
+    );
+    return tractionCircleFactor(
+      speed * speed * Math.abs(curvature[index]),
+      limit,
+    );
+  };
+
   for (let i = 0; i < count; i++) {
     if (i < count - 1) {
       dsEdge[i] = haversineM(stations[i], stations[i + 1]);
@@ -237,12 +326,18 @@ function computeSpeeds(
       dsEdge[i] = 0;
     }
 
-    v[i] = cornerSpeed(curvature[i], stations[i].bankingDeg, car);
+    v[i] = cornerSpeed(
+      curvature[i],
+      stations[i].bankingDeg,
+      car,
+      stations[i].gradePct,
+    );
   }
 
   const passes = closed ? 6 : 1;
   for (let pass = 0; pass < passes; pass++) {
-    // Forward: accelerate out of corners, including power fall-off with speed.
+    // Forward: accelerate out of corners, including power fall-off with speed
+    // and the grip left after the lateral load.
     for (let step = 0; step < count; step++) {
       if (!closed && step === 0) continue;
       const i = step;
@@ -253,12 +348,14 @@ function computeSpeeds(
       let candidate = v[prev];
       for (let k = 0; k < 3; k++) {
         const avg = (v[prev] + candidate) * 0.5;
-        const net = driveAccel(avg, car) - G * grade;
+        const net =
+          driveAccel(avg, car, gripFactorAt(i, avg)) - G * grade;
         candidate = Math.sqrt(Math.max(0, v[prev] * v[prev] + 2 * net * ds));
       }
       v[i] = Math.min(v[i], candidate, vmax);
     }
-    // Backward: brake into corners, downforce raising the braking limit.
+    // Backward: brake into corners, downforce raising the braking limit and
+    // lateral load taking grip away from the brakes.
     for (let step = count - 1; step >= 0; step--) {
       if (!closed && step === count - 1) continue;
       const i = step;
@@ -269,7 +366,10 @@ function computeSpeeds(
       let candidate = v[next];
       for (let k = 0; k < 3; k++) {
         const avg = (v[next] + candidate) * 0.5;
-        const brake = Math.max(0, brakeDecel(avg, car) + G * grade);
+        const brake = Math.max(
+          0,
+          brakeDecel(avg, car, gripFactorAt(i, avg)) + G * grade,
+        );
         candidate = Math.sqrt(v[next] * v[next] + 2 * brake * ds);
       }
       v[i] = Math.min(v[i], candidate, vmax);
@@ -291,6 +391,7 @@ function computeSpeeds(
 
 function computeTelemetry(
   profile: TrackProfile,
+  curvature: number[],
   speeds: number[],
   car: CarParams,
   closed: boolean,
@@ -305,7 +406,6 @@ function computeTelemetry(
     return { longAccelMS2, throttle, brake };
   }
 
-  const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
   const edges = closed ? count : count - 1;
 
   for (let i = 0; i < edges; i++) {
@@ -321,17 +421,34 @@ function computeTelemetry(
 
     // Split the observed longitudinal acceleration into pedal inputs. The
     // rolling/drag losses are always present, so subtract them before scaling
-    // by the engine or brake capability at the current speed.
+    // by the engine or brake capability at the current speed. Lateral load
+    // takes the same grip away from the pedals as it does from the solver.
+    const lateralLimit = lateralGripAtSpeed(
+      avg,
+      car,
+      stations[i].bankingDeg,
+      stations[i].gradePct,
+    );
+    const gripFactor = tractionCircleFactor(
+      avg * avg * Math.abs(curvature[i] ?? 0),
+      lateralLimit,
+    );
     const losses = dragDecel(avg, car) + ROLLING_DECEL;
-    const engineAvail = Math.max(0.25, driveAccel(avg, car) + losses);
-    const brakeAvail = Math.max(0.25, brakeDecel(avg, car) - losses);
+    const engineAvail = Math.max(
+      0.25,
+      driveAccel(avg, car, gripFactor) + losses,
+    );
+    const brakeAvail = Math.max(
+      0.25,
+      brakeDecel(avg, car, gripFactor) - losses,
+    );
 
     if (accel >= 0) {
-      throttle[i] = clamp01((accel + losses) / engineAvail);
+      throttle[i] = clampUnit((accel + losses) / engineAvail);
       brake[i] = 0;
     } else {
       throttle[i] = 0;
-      brake[i] = clamp01((-accel - losses) / brakeAvail);
+      brake[i] = clampUnit((-accel - losses) / brakeAvail);
     }
   }
 
@@ -432,6 +549,7 @@ export function analyzeTrack(
   );
   const { longAccelMS2, throttle, brake } = computeTelemetry(
     profile,
+    lineCurvature,
     speeds,
     car,
     closed,

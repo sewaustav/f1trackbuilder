@@ -48,6 +48,14 @@ function circle(radiusM: number, count = 16): TrackPoint[] {
 
 const tightCircle = circle(60);
 
+function withElevation(points: TrackPoint[], stepM: number): TrackPoint[] {
+  return points.map((point, index) => ({
+    ...point,
+    eleMode: "manual",
+    eleManual: index * stepM,
+  }));
+}
+
 function car(overrides: Partial<CarParams> = {}): CarParams {
   return { ...DEFAULT_CAR, ...overrides };
 }
@@ -147,6 +155,23 @@ describe("analyzeTrack", () => {
 
     expect(capped.topSpeedKph).toBeLessThanOrEqual(120 + 1e-6);
     expect(capped.speedKph.every((speed) => speed <= 120 + 1e-6)).toBe(true);
+  });
+
+  it("slows uphill and gains speed downhill", () => {
+    const open = rectangle.slice(0, 3);
+    const flat = analyzeTrack(open, false, DEFAULT_CAR);
+    const uphill = analyzeTrack(withElevation(open, 30), false, DEFAULT_CAR);
+    const downhill = analyzeTrack(withElevation(open, -30), false, DEFAULT_CAR);
+
+    expect(uphill.lapTimeS).toBeGreaterThan(flat.lapTimeS);
+    expect(downhill.lapTimeS).toBeLessThan(flat.lapTimeS);
+  });
+
+  it("keeps lateral acceleration inside the tyre model cap", () => {
+    const analysis = analyzeTrack(tightCircle, true, DEFAULT_CAR);
+
+    expect(analysis.maxLateralG).toBeGreaterThan(0);
+    expect(analysis.maxLateralG).toBeLessThanOrEqual(6 + 1e-6);
   });
 
   it("keeps one sample per station on an open run", () => {

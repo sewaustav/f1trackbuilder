@@ -7,7 +7,9 @@ import {
   dragDecel,
   driveAccel,
   lateralAccelForBanking,
+  lateralGripAtSpeed,
   powerAccel,
+  tractionCircleFactor,
 } from "./analyze";
 import { DEFAULT_CAR, type CarParams } from "../model/types";
 
@@ -66,6 +68,58 @@ describe("lateralAccelForBanking", () => {
       lateralAccelForBanking(0, 1.6),
       6,
     );
+  });
+});
+
+describe("lateralGripAtSpeed", () => {
+  const noAero = car({ downforce: 0 });
+
+  it("matches the static banked-grip model at rest", () => {
+    expect(lateralGripAtSpeed(0, noAero)).toBeCloseTo(
+      lateralAccelForBanking(0, 1.6),
+      6,
+    );
+    expect(lateralGripAtSpeed(0, noAero, 12)).toBeCloseTo(
+      lateralAccelForBanking(12, 1.6),
+      6,
+    );
+  });
+
+  it("adds downforce grip with diminishing returns", () => {
+    const grip = lateralGripAtSpeed(100, DEFAULT_CAR);
+    const noAeroGrip = lateralGripAtSpeed(100, noAero);
+
+    expect(grip).toBeGreaterThan(noAeroGrip);
+    // A naive load-proportional model would exceed the 6g cap; tyre load
+    // sensitivity keeps it below both that and the cap.
+    expect(grip).toBeLessThan(6 * G);
+    expect(grip).toBeLessThan(
+      DEFAULT_CAR.mu * (G + downforceAccel(100, DEFAULT_CAR)),
+    );
+  });
+
+  it("reduces available grip on a slope", () => {
+    const flat = lateralGripAtSpeed(0, noAero, 0, 0);
+
+    expect(lateralGripAtSpeed(0, noAero, 0, 20)).toBeLessThan(flat);
+    expect(lateralGripAtSpeed(0, noAero, 0, -20)).toBeLessThan(flat);
+  });
+});
+
+describe("tractionCircleFactor", () => {
+  it("returns full grip when not cornering", () => {
+    expect(tractionCircleFactor(0, 10)).toBe(1);
+  });
+
+  it("follows a circle and clamps outside the limit", () => {
+    expect(tractionCircleFactor(5, 10)).toBeCloseTo(Math.sqrt(0.75), 9);
+    expect(tractionCircleFactor(10, 10)).toBe(0);
+    expect(tractionCircleFactor(15, 10)).toBe(0);
+  });
+
+  it("fails open for missing limits", () => {
+    expect(tractionCircleFactor(5, 0)).toBe(1);
+    expect(tractionCircleFactor(Number.NaN, 10)).toBe(1);
   });
 });
 
@@ -130,6 +184,15 @@ describe("driveAccel", () => {
       driveAccel(40, car({ downforce: 0 })),
     );
   });
+
+  it("leaves less traction while cornering", () => {
+    expect(driveAccel(100, DEFAULT_CAR, 0.5)).toBeLessThan(
+      driveAccel(100, DEFAULT_CAR, 1),
+    );
+    expect(driveAccel(100, DEFAULT_CAR, 0)).toBeLessThan(
+      driveAccel(100, DEFAULT_CAR, 0.5),
+    );
+  });
 });
 
 describe("brakeDecel", () => {
@@ -146,6 +209,12 @@ describe("brakeDecel", () => {
     expect(brakeDecel(100, DEFAULT_CAR)).toBeCloseTo(expected, 6);
     expect(brakeDecel(200, DEFAULT_CAR)).toBeGreaterThan(
       brakeDecel(100, DEFAULT_CAR),
+    );
+  });
+
+  it("leaves less braking while cornering", () => {
+    expect(brakeDecel(100, DEFAULT_CAR, 0.5)).toBeLessThan(
+      brakeDecel(100, DEFAULT_CAR, 1),
     );
   });
 });
@@ -185,5 +254,15 @@ describe("cornerSpeed", () => {
       Math.sqrt(4 * 1.6 * G),
       6,
     );
+  });
+
+  it("loses a little grip on a slope", () => {
+    const flat = cornerSpeed(1 / 50, 0, noAero);
+    const uphill = cornerSpeed(1 / 50, 0, noAero, 20);
+    const downhill = cornerSpeed(1 / 50, 0, noAero, -20);
+
+    expect(uphill).toBeLessThan(flat);
+    expect(downhill).toBeLessThan(flat);
+    expect(uphill).toBeCloseTo(downhill, 6);
   });
 });
