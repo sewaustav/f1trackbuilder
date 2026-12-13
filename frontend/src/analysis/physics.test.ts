@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  bankingForTurn,
   brakeDecel,
   cornerSpeed,
   downforceAccel,
@@ -68,6 +69,18 @@ describe("lateralAccelForBanking", () => {
       lateralAccelForBanking(0, 1.6),
       6,
     );
+  });
+});
+
+describe("bankingForTurn", () => {
+  it("keeps positive banking for a right turn and flips it for a left", () => {
+    expect(bankingForTurn(12, 1 / 50)).toBe(12);
+    expect(bankingForTurn(12, -1 / 50)).toBe(-12);
+  });
+
+  it("ignores banking on a straight", () => {
+    expect(bankingForTurn(12, 0)).toBe(0);
+    expect(bankingForTurn(12, Number.NaN)).toBe(0);
   });
 });
 
@@ -230,10 +243,14 @@ describe("cornerSpeed", () => {
     );
   });
 
-  it("allows more speed with positive banking", () => {
+  it("only counts banking that matches the turn direction", () => {
     const flat = cornerSpeed(1 / 50, 0, noAero);
+
+    // Positive curvature is a right-hand turn, which positive banking helps.
     expect(cornerSpeed(1 / 50, 12, noAero)).toBeGreaterThan(flat);
+    expect(cornerSpeed(-1 / 50, 12, noAero)).toBeLessThan(flat);
     expect(cornerSpeed(1 / 50, -12, noAero)).toBeLessThan(flat);
+    expect(cornerSpeed(-1 / 50, -12, noAero)).toBeGreaterThan(flat);
   });
 
   it("uses downforce to raise the aero-limited corner speed", () => {

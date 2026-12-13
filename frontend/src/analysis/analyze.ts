@@ -236,6 +236,26 @@ export function lateralAccelForBanking(bankingDeg: number, mu: number): number {
 }
 
 /**
+ * Converts the geometric banking angle into the angle that helps the current
+ * turn. Positive `bankingDeg` lowers the right-hand edge, so it helps a
+ * right-hand (positive curvature) turn and hurts a left-hand one. A straight
+ * has no meaningful bank contribution.
+ */
+export function bankingForTurn(
+  bankingDeg: number,
+  curvature: number,
+): number {
+  if (
+    !Number.isFinite(bankingDeg) ||
+    !Number.isFinite(curvature) ||
+    Math.abs(curvature) < 1e-9
+  ) {
+    return 0;
+  }
+  return Math.sign(curvature) * bankingDeg;
+}
+
+/**
  * Share of the longitudinal grip left while the car is using `lateralAccel`
  * out of `lateralLimit` (a friction circle). At the cornering limit there is
  * no grip left for acceleration or braking.
@@ -268,10 +288,11 @@ export function cornerSpeed(
 ): number {
   const radius = Math.max(4, 1 / Math.max(1e-7, Math.abs(curvature)));
   const vmax = Math.max(5, num(car.vmaxKph, DEFAULT_CAR.vmaxKph) / 3.6);
+  const bank = bankingForTurn(bankingDeg, curvature);
   const demand = (speed: number) =>
     (speed * speed) / radius;
 
-  if (demand(vmax) <= lateralGripAtSpeed(vmax, car, bankingDeg, gradePct)) {
+  if (demand(vmax) <= lateralGripAtSpeed(vmax, car, bank, gradePct)) {
     return vmax;
   }
 
@@ -279,7 +300,7 @@ export function cornerSpeed(
   let high = vmax;
   for (let i = 0; i < 32; i++) {
     const mid = (low + high) * 0.5;
-    if (demand(mid) <= lateralGripAtSpeed(mid, car, bankingDeg, gradePct)) {
+    if (demand(mid) <= lateralGripAtSpeed(mid, car, bank, gradePct)) {
       low = mid;
     } else {
       high = mid;
@@ -308,7 +329,7 @@ function computeSpeeds(
     const limit = lateralGripAtSpeed(
       speed,
       car,
-      station.bankingDeg,
+      bankingForTurn(station.bankingDeg, curvature[index]),
       station.gradePct,
     );
     return tractionCircleFactor(
@@ -426,7 +447,7 @@ function computeTelemetry(
     const lateralLimit = lateralGripAtSpeed(
       avg,
       car,
-      stations[i].bankingDeg,
+      bankingForTurn(stations[i].bankingDeg, curvature[i] ?? 0),
       stations[i].gradePct,
     );
     const gripFactor = tractionCircleFactor(
