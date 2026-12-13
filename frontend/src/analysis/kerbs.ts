@@ -29,7 +29,13 @@ export interface KerbAllowance {
   right: number;
 }
 
-/** Extra usable width contributed by kerbs covering distance `s`. */
+/**
+ * Extra usable width contributed by kerbs covering distance `s`: the full
+ * physical kerb width on each covered side. The racing-line corridor
+ * (racing.ts) subtracts the car allowance from the asphalt half-width, so
+ * the boundary per side is asphalt edge + kerb width − car allowance;
+ * without a kerb only the asphalt edge minus the allowance remains.
+ */
 export function kerbAllowanceAt(s: number, kerbs: KerbSection[]): KerbAllowance {
   let left = 0;
   let right = 0;
@@ -37,8 +43,8 @@ export function kerbAllowanceAt(s: number, kerbs: KerbSection[]): KerbAllowance 
     if (!sectionCovers(s, kerb)) continue;
     const spec = KERB_SPECS[kerb.type];
     if (!spec) continue;
-    if (kerb.side === "left" || kerb.side === "both") left += spec.allowanceM;
-    if (kerb.side === "right" || kerb.side === "both") right += spec.allowanceM;
+    if (kerb.side === "left" || kerb.side === "both") left += spec.widthM;
+    if (kerb.side === "right" || kerb.side === "both") right += spec.widthM;
   }
   return { left, right };
 }
