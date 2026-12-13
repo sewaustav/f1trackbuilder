@@ -14,7 +14,7 @@ import {
   powerAccel,
   tractionCircleFactor,
 } from "./analyze";
-import { DEFAULT_CAR, type CarParams } from "../model/types";
+import { DEFAULT_CAR, F1_2026_PRESET, type CarParams } from "../model/types";
 
 const G = 9.81;
 const AIR_DENSITY = 1.225;
@@ -22,6 +22,22 @@ const AIR_DENSITY = 1.225;
 function car(overrides: Partial<CarParams> = {}): CarParams {
   return { ...DEFAULT_CAR, ...overrides };
 }
+
+describe("F1 2026 preset", () => {
+  it("is the default car for new projects", () => {
+    expect(DEFAULT_CAR).toEqual(F1_2026_PRESET);
+    expect(F1_2026_PRESET).toMatchObject({
+      mu: 1.6,
+      accel: 12,
+      brake: 45,
+      vmaxKph: 350,
+      massKg: 768,
+      powerKw: 750,
+      downforce: 5.5,
+      drag: 1.3,
+    });
+  });
+});
 
 describe("downforceAccel", () => {
   it("grows with the square of speed", () => {
@@ -101,16 +117,17 @@ describe("lateralGripAtSpeed", () => {
   });
 
   it("adds downforce grip with diminishing returns", () => {
-    const grip = lateralGripAtSpeed(100, DEFAULT_CAR);
+    // Moderate downforce keeps this below the 6g cap (the F1 2026 preset
+    // default reaches the cap at this speed).
+    const aero = car({ downforce: 3.5 });
+    const grip = lateralGripAtSpeed(100, aero);
     const noAeroGrip = lateralGripAtSpeed(100, noAero);
 
     expect(grip).toBeGreaterThan(noAeroGrip);
     // A naive load-proportional model would exceed the 6g cap; tyre load
     // sensitivity keeps it below both that and the cap.
     expect(grip).toBeLessThan(6 * G);
-    expect(grip).toBeLessThan(
-      DEFAULT_CAR.mu * (G + downforceAccel(100, DEFAULT_CAR)),
-    );
+    expect(grip).toBeLessThan(aero.mu * (G + downforceAccel(100, aero)));
   });
 
   it("reduces available grip on a slope", () => {
@@ -218,14 +235,14 @@ describe("brakeDecel", () => {
   });
 
   it("adds downforce and drag braking at speed", () => {
+    // Stay below the peak-braking cap (the F1 2026 preset default hits it).
+    const brakes = car({ brake: 20 });
     const speed = 50;
     const expected =
-      DEFAULT_CAR.brake +
-      0.5 * downforceAccel(speed, DEFAULT_CAR) +
-      dragDecel(speed, DEFAULT_CAR);
+      brakes.brake + 0.5 * downforceAccel(speed, brakes) + dragDecel(speed, brakes);
 
-    expect(brakeDecel(speed, DEFAULT_CAR)).toBeCloseTo(expected, 6);
-    expect(brakeDecel(speed, DEFAULT_CAR)).toBeGreaterThan(DEFAULT_CAR.brake);
+    expect(brakeDecel(speed, brakes)).toBeCloseTo(expected, 6);
+    expect(brakeDecel(speed, brakes)).toBeGreaterThan(brakes.brake);
   });
 
   it("caps peak braking at the tyre/driver limit", () => {

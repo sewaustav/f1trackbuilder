@@ -16,6 +16,7 @@ import { pitLaneLengthM } from "../geometry/pitLane";
 import { getMap } from "../map/mapRef";
 import {
   DEFAULT_STRUCTURE_CLEARANCE,
+  F1_2026_PRESET,
   KERB_SIDES,
   KERB_SPECS,
   KERB_TYPES,
@@ -1060,6 +1061,14 @@ export function PropertiesPanel() {
             сцеплением и прижимной силой. Максималка получается из баланса
             мощности и сопротивления, «Макс. скорость» — жёсткий потолок.
           </p>
+          <button
+            type="button"
+            className="chip-toggle"
+            onClick={() => updateCar({ ...F1_2026_PRESET })}
+            title="Эффективные значения, откалиброванные по FP3 Спа 2026; время круга ориентировочное (см. docs/LINE_SOLVER_DIAGNOSTICS.md)"
+          >
+            Пресет F1 2026
+          </button>
           <button
             type="button"
             className="chip-toggle"
