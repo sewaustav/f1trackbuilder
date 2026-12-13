@@ -29,12 +29,12 @@ describe("F1 2026 preset", () => {
     expect(F1_2026_PRESET).toMatchObject({
       mu: 1.6,
       accel: 12,
-      brake: 45,
+      brake: 42,
       vmaxKph: 350,
-      massKg: 768,
+      massKg: 766,
       powerKw: 750,
-      downforce: 5.5,
-      drag: 1.3,
+      downforce: 3.5,
+      drag: 1.05,
     });
   });
 });

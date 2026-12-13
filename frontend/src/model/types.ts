@@ -519,23 +519,22 @@ export interface TerrainSample {
 }
 
 /**
- * Effective "F1 2026" preset, calibrated in a prototype sweep against
- * FP3 2026 telemetry (Spa) and validated on Madring; see
- * docs/LINE_SOLVER_DIAGNOSTICS.md. Values are effective model
- * coefficients, not a regulatory specification, and predicted lap
- * times are approximate. Also the default car for new projects;
- * existing projects keep their stored parameters unless the preset
- * is applied manually.
+ * Effective "F1 2026" preset (supersedes the earlier 5.5/1.3/45
+ * calibration); see docs/LINE_SOLVER_DIAGNOSTICS.md §8. Values are
+ * effective model coefficients, not a regulatory specification, and
+ * predicted lap times are approximate. Also the default car for new
+ * projects; existing projects keep their stored parameters unless
+ * the preset is applied manually.
  */
 export const F1_2026_PRESET: CarParams = {
   mu: 1.6,
   accel: 12,
-  brake: 45,
+  brake: 42,
   vmaxKph: 350,
-  massKg: 768,
+  massKg: 766,
   powerKw: 750,
-  downforce: 5.5,
-  drag: 1.3,
+  downforce: 3.5,
+  drag: 1.05,
 };
 
 export const DEFAULT_CAR: CarParams = { ...F1_2026_PRESET };
