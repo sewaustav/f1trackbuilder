@@ -29,7 +29,16 @@ const AIR_DENSITY = 1.225;
 const ROLLING_DECEL = 0.25;
 const MAX_LATERAL_G = 6;
 const TRACTION_DOWNFORCE_GAIN = 0.25;
-const BRAKE_DOWNFORCE_GAIN = 0.85;
+const BRAKE_DOWNFORCE_GAIN = 0.5;
+/** Crank power lost in the drivetrain before it reaches the tyres. */
+export const DRIVETRAIN_EFFICIENCY = 0.9;
+/**
+ * Peak braking is limited by the tyres and the driver, not by how much
+ * downforce the aero package can theoretically generate. Keeping the total
+ * below ~4.9g stops the high-speed braking zones from becoming unrealistically
+ * short.
+ */
+export const MAX_BRAKE_DECEL = 48;
 /**
  * Tyre load sensitivity: lateral grip grows sub-linearly with vertical load.
  * A value of 0.08 means doubling the load adds ~5.4% more grip instead of 100%.
@@ -136,7 +145,10 @@ export function downforceAccel(speed: number, car: CarParams): number {
 
 /** Power-limited longitudinal acceleration at a given speed (m/s²). */
 export function powerAccel(speed: number, car: CarParams): number {
-  const power = Math.max(0, num(car.powerKw, 750)) * 1000;
+  const power =
+    Math.max(0, num(car.powerKw, 750)) *
+    1000 *
+    DRIVETRAIN_EFFICIENCY;
   if (power <= 0) return 0;
   if (speed < 0.5) return Infinity;
   return power / (safeMass(car) * speed);
@@ -176,12 +188,12 @@ export function brakeDecel(
   gripFactor = 1,
 ): number {
   const factor = clampUnit(gripFactor);
-  return (
+  const available =
     factor *
       (Math.max(0, num(car.brake, DEFAULT_CAR.brake)) +
         BRAKE_DOWNFORCE_GAIN * downforceAccel(speed, car)) +
-    dragDecel(speed, car)
-  );
+    dragDecel(speed, car);
+  return Math.min(MAX_BRAKE_DECEL, available);
 }
 
 function clampUnit(value: number): number {

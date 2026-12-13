@@ -6,9 +6,11 @@ import {
   cornerSpeed,
   downforceAccel,
   dragDecel,
+  DRIVETRAIN_EFFICIENCY,
   driveAccel,
   lateralAccelForBanking,
   lateralGripAtSpeed,
+  MAX_BRAKE_DECEL,
   powerAccel,
   tractionCircleFactor,
 } from "./analyze";
@@ -137,9 +139,10 @@ describe("tractionCircleFactor", () => {
 });
 
 describe("powerAccel", () => {
-  it("is power divided by mass and speed", () => {
+  it("is drivetrain-limited power divided by mass and speed", () => {
     expect(powerAccel(50, DEFAULT_CAR)).toBeCloseTo(
-      (DEFAULT_CAR.powerKw * 1000) / (DEFAULT_CAR.massKg * 50),
+      (DEFAULT_CAR.powerKw * 1000 * DRIVETRAIN_EFFICIENCY) /
+        (DEFAULT_CAR.massKg * 50),
       6,
     );
   });
@@ -199,11 +202,12 @@ describe("driveAccel", () => {
   });
 
   it("leaves less traction while cornering", () => {
-    expect(driveAccel(100, DEFAULT_CAR, 0.5)).toBeLessThan(
-      driveAccel(100, DEFAULT_CAR, 1),
+    // Low speed is traction-limited, so the grip circle actually matters.
+    expect(driveAccel(40, DEFAULT_CAR, 0.5)).toBeLessThan(
+      driveAccel(40, DEFAULT_CAR, 1),
     );
-    expect(driveAccel(100, DEFAULT_CAR, 0)).toBeLessThan(
-      driveAccel(100, DEFAULT_CAR, 0.5),
+    expect(driveAccel(40, DEFAULT_CAR, 0)).toBeLessThan(
+      driveAccel(40, DEFAULT_CAR, 0.5),
     );
   });
 });
@@ -214,15 +218,19 @@ describe("brakeDecel", () => {
   });
 
   it("adds downforce and drag braking at speed", () => {
+    const speed = 50;
     const expected =
       DEFAULT_CAR.brake +
-      0.85 * downforceAccel(100, DEFAULT_CAR) +
-      dragDecel(100, DEFAULT_CAR);
+      0.5 * downforceAccel(speed, DEFAULT_CAR) +
+      dragDecel(speed, DEFAULT_CAR);
 
-    expect(brakeDecel(100, DEFAULT_CAR)).toBeCloseTo(expected, 6);
-    expect(brakeDecel(200, DEFAULT_CAR)).toBeGreaterThan(
-      brakeDecel(100, DEFAULT_CAR),
-    );
+    expect(brakeDecel(speed, DEFAULT_CAR)).toBeCloseTo(expected, 6);
+    expect(brakeDecel(speed, DEFAULT_CAR)).toBeGreaterThan(DEFAULT_CAR.brake);
+  });
+
+  it("caps peak braking at the tyre/driver limit", () => {
+    expect(brakeDecel(150, DEFAULT_CAR)).toBeCloseTo(MAX_BRAKE_DECEL, 6);
+    expect(brakeDecel(100, DEFAULT_CAR)).toBeCloseTo(MAX_BRAKE_DECEL, 6);
   });
 
   it("leaves less braking while cornering", () => {
