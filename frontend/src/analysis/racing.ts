@@ -314,6 +314,19 @@ const CURVATURE_TARGET_TURN_DEG = 90;
 const CURVATURE_MAX_WINDOW_M = 55;
 /** Below this arc the window always grows; only beyond it may a side stop. */
 const CURVATURE_MIN_WINDOW_M = 30;
+/**
+ * Tight-window override: stations whose adaptive-window radius is below
+ * this threshold are re-measured with a fixed long window instead.
+ * Calibrated on Spa La Source (docs/LINE_SOLVER_DIAGNOSTICS.md §8):
+ * the adaptive window stops at ~13 m there (90° swept within ~24 m)
+ * while the road radius is ~30 m; the 60 m window recovers ~31 m and
+ * 80 km/h vs FP3 82 km/h. Sensitivity: threshold 20 m leaves La Source
+ * at 69 km/h, 30 m also triggers Spa Bus Stop; window 50 m gives
+ * 75 km/h, 70 m gives 80 km/h. No other station on Spa or Madring
+ * triggers at 25 m.
+ */
+const CURVATURE_TIGHT_RADIUS_M = 25;
+const CURVATURE_LONG_WINDOW_M = 60;
 
 /** Signed curvature (1/m) for a polyline sampled from the track. */
 export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
@@ -332,6 +345,38 @@ export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
       540) %
       360) -
     180;
+
+  /** Curvature from a fixed-length symmetric window (no stops/target). */
+  const fixedWindowCurvature = (i: number): number => {
+    let jPrev = i;
+    let jNext = i;
+    let dPrev = 0;
+    let dNext = 0;
+    let dTheta = 0;
+    for (let guard = 0; guard < count; guard++) {
+      const arc = (dPrev + dNext) * 0.5;
+      if (dPrev > 0 && dNext > 0 && arc >= CURVATURE_LONG_WINDOW_M) break;
+      const prevIndex = stepBack(jPrev);
+      const nextIndex = stepForward(jNext);
+      const canPrev =
+        prevIndex !== jPrev && !(dNext > 0 && prevIndex === jNext);
+      const canNext =
+        nextIndex !== jNext && !(dPrev > 0 && nextIndex === jPrev);
+      if (!canPrev && !canNext) break;
+      if (canPrev && (!canNext || dPrev <= dNext)) {
+        dPrev += haversineM(points[jPrev], points[prevIndex]);
+        jPrev = prevIndex;
+      } else if (canNext) {
+        dNext += haversineM(points[jNext], points[nextIndex]);
+        jNext = nextIndex;
+      } else {
+        break;
+      }
+      dTheta = turnAt(jPrev, i, jNext);
+    }
+    const arc = (dPrev + dNext) * 0.5;
+    return arc >= 0.05 ? (dTheta * DEG) / arc : 0;
+  };
 
   for (let i = 0; i < count; i++) {
     let jPrev = i;
@@ -415,6 +460,9 @@ export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
     const arc = (dPrev + dNext) * 0.5;
     if (arc < 0.05) continue;
     curv[i] = (dTheta * DEG) / arc;
+    if (Math.abs(curv[i]) > 1 / CURVATURE_TIGHT_RADIUS_M) {
+      curv[i] = fixedWindowCurvature(i);
+    }
   }
   for (let i = count; i < n; i++) curv[i] = curv[i - count];
   return curv;

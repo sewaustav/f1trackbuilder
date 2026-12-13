@@ -125,6 +125,7 @@ interface Measured {
   offsetAt: (s: number) => number;
   radiusDirectM: number;
   radiusWindowM: number;
+  minSpeedKph: number;
 }
 
 function measure(c: SyntheticCase): Measured {
@@ -188,7 +189,37 @@ function measure(c: SyntheticCase): Measured {
     const s = i * 3;
     if (s >= c.entryS - 30 && s <= c.exitS + 30) maxDirect = Math.max(maxDirect, Math.abs(k));
   });
-  return { offsetAt, radiusDirectM: 1 / Math.max(1e-9, maxDirect), radiusWindowM };
+  let minSpeedKph = Infinity;
+  stations.forEach((st, i) => {
+    if (st.s >= c.entryS - 30 && st.s <= c.exitS + 30) {
+      minSpeedKph = Math.min(minSpeedKph, analysis.speedKph[i]);
+    }
+  });
+  return { offsetAt, radiusDirectM: 1 / Math.max(1e-9, maxDirect), radiusWindowM, minSpeedKph };
+}
+
+/** Genuine tight hairpin: straights with a 180° arc of the given radius. */
+function buildHairpinCase(radiusM: number, widthM: number, step = 5): SyntheticCase {
+  const raw: LatLon[] = [];
+  const line = (x0: number, y0: number, dx: number, dy: number, len: number) => {
+    const n = Math.round(len / step);
+    for (let i = 0; i <= n; i++) raw.push(ll(x0 + dx * (len * i) / n, y0 + dy * (len * i) / n));
+    return { x: x0 + dx * len, y: y0 + dy * len };
+  };
+  line(-200, 0, 1, 0, 200);
+  const arcLen = Math.PI * radiusM;
+  const n = Math.max(2, Math.round(arcLen / step));
+  for (let i = 1; i <= n; i++) {
+    const a = ((90 - (180 * i) / n) * Math.PI) / 180;
+    raw.push(ll(radiusM * Math.cos(a), -radiusM + radiusM * Math.sin(a)));
+  }
+  line(0, -2 * radiusM, -1, 0, 200);
+  return {
+    points: dedupe(raw).map((p) => ctrlPointFrom(p, widthM)),
+    entryS: 200,
+    apexS: 200 + arcLen / 2,
+    exitS: 200 + arcLen,
+  };
 }
 
 describe("racing-line solver on synthetic corners (characterization)", () => {
@@ -249,4 +280,16 @@ describe("racing-line solver on synthetic corners (characterization)", () => {
     const sparse = measure(buildCase("90", 12, 40));
     expect(sparse.radiusDirectM).toBeLessThan(dense.radiusDirectM);
   });
+
+  // Tight-window override (radius < 25 m -> fixed 60 m window): a genuine
+  // R18 hairpin must not be inflated into a fast sweeper by the long window.
+  it.each([5, 40])(
+    "genuine R18 hairpin stays tight at control spacing %im (long-window override)",
+    (step) => {
+      const m = measure(buildHairpinCase(18, 12, step));
+      expect(m.radiusWindowM).toBeLessThanOrEqual(26);
+      expect(m.minSpeedKph).toBeLessThanOrEqual(85);
+      expect(m.minSpeedKph).toBeGreaterThanOrEqual(45);
+    },
+  );
 });
