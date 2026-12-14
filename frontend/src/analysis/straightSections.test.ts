@@ -43,6 +43,21 @@ describe("checkStraightSection", () => {
     expect(check.minRadiusS).toBe(1000);
   });
 
+  it("allows a long gently bending straight (short-window radius)", () => {
+    const stations = Array.from({ length: 21 }, (_, i) => ({ s: i * 100 }));
+    const curvature = stations.map(() => 1 / 400);
+    const check = checkStraightSection(
+      stations,
+      curvature,
+      { startS: 200, endS: 1900 },
+      false,
+      250,
+    );
+
+    expect(check.ok).toBe(true);
+    expect(check.minRadiusM).toBeCloseTo(400, 0);
+  });
+
   it("handles ranges wrapping through the finish", () => {
     const { stations, curvature } = fakeTrack();
     const check = checkStraightSection(
