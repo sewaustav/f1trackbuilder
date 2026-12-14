@@ -48,6 +48,17 @@ export const MAX_BRAKE_DECEL = 48;
  * A value of 0.08 means doubling the load adds ~5.4% more grip instead of 100%.
  */
 const TYRE_LOAD_SENSITIVITY = 0.08;
+/**
+ * Empirical multiplier on the uphill gravity resistance (grade > 0 only;
+ * downhill keeps the plain g·sin term). The sampled terrain gradient is
+ * smoothed over tens of metres and understates the local climb, and
+ * uphill drivetrain/load losses are not modelled separately, so the
+ * plain term under-decelerates the car on climbs (e.g. Raidillon gained
+ * speed at full throttle instead of losing it). Calibrated on the
+ * Eau Rouge/Raidillon climb: ×3 lowers the exit-of-climb speed by
+ * ~11–16 km/h at full throttle versus ×1.
+ */
+const UPHILL_GRADE_FACTOR = 3;
 
 export interface Corner {
   startS: number;
@@ -194,12 +205,42 @@ export function downforceAccel(speed: number, car: CarParams): number {
   return (0.5 * AIR_DENSITY * downforce * v * v) / safeMass(car);
 }
 
+/**
+ * Engine power (kW) at a given speed. With a non-empty `powerCurve` the
+ * power is piecewise-linearly interpolated between curve points (and
+ * clamped outside their speed range); an empty curve keeps the constant
+ * `powerKw` behaviour.
+ */
+export function powerAtSpeedKph(speedKph: number, car: CarParams): number {
+  const base = Math.max(0, num(car.powerKw, 750));
+  const curve = car.powerCurve;
+  if (!curve || curve.length === 0) return base;
+  const points = curve
+    .filter(
+      (point) =>
+        Number.isFinite(point.speedKph) && Number.isFinite(point.powerKw),
+    )
+    .sort((a, b) => a.speedKph - b.speedKph);
+  if (points.length === 0) return base;
+  const v = Math.max(0, speedKph);
+  const first = points[0];
+  if (v <= first.speedKph) return Math.max(0, first.powerKw);
+  for (let i = 1; i < points.length; i++) {
+    const lo = points[i - 1];
+    const hi = points[i];
+    if (v <= hi.speedKph) {
+      const span = hi.speedKph - lo.speedKph;
+      const t = span > 0 ? (v - lo.speedKph) / span : 0;
+      return Math.max(0, lo.powerKw + (hi.powerKw - lo.powerKw) * t);
+    }
+  }
+  return Math.max(0, points[points.length - 1].powerKw);
+}
+
 /** Power-limited longitudinal acceleration at a given speed (m/s²). */
 export function powerAccel(speed: number, car: CarParams): number {
   const power =
-    Math.max(0, num(car.powerKw, 750)) *
-    1000 *
-    DRIVETRAIN_EFFICIENCY;
+    powerAtSpeedKph(speed * 3.6, car) * 1000 * DRIVETRAIN_EFFICIENCY;
   if (power <= 0) return 0;
   if (speed < 0.5) return Infinity;
   return power / (safeMass(car) * speed);
@@ -433,7 +474,8 @@ function computeSpeeds(
       for (let k = 0; k < 3; k++) {
         const avg = (v[prev] + candidate) * 0.5;
         const net =
-          driveAccel(avg, car, gripFactorAt(i, avg)) - G * grade;
+          driveAccel(avg, car, gripFactorAt(i, avg)) -
+          G * grade * (grade > 0 ? UPHILL_GRADE_FACTOR : 1);
         candidate = Math.sqrt(Math.max(0, v[prev] * v[prev] + 2 * net * ds));
       }
       v[i] = Math.min(v[i], candidate, vmax);
@@ -452,7 +494,8 @@ function computeSpeeds(
         const avg = (v[next] + candidate) * 0.5;
         const brake = Math.max(
           0,
-          brakeDecel(avg, car, gripFactorAt(i, avg)) + G * grade,
+          brakeDecel(avg, car, gripFactorAt(i, avg)) +
+            G * grade * (grade > 0 ? UPHILL_GRADE_FACTOR : 1),
         );
         candidate = Math.sqrt(v[next] * v[next] + 2 * brake * ds);
       }
@@ -552,8 +595,12 @@ function computeTelemetry(
       0.25,
       brakeDecel(avg, car, gripFactor) - losses,
     );
-    const slope = stations[i].gradePct / 100;
-    const gradeDecel = (G * slope) / Math.sqrt(1 + slope * slope);
+    // Use the same edge grade as the solver's forward/backward passes so
+    // the pedal split and the force decomposition stay consistent with
+    // the speed profile (station gradePct is a smoothed central slope).
+    const edgeGrade = (stations[next].ele - stations[i].ele) / ds;
+    const gradeDecel =
+      G * edgeGrade * (edgeGrade > 0 ? UPHILL_GRADE_FACTOR : 1);
     const required = accel + losses + gradeDecel;
 
     if (required >= 0) {

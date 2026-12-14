@@ -450,6 +450,14 @@ export interface SegmentSelection {
   toId: string;
 }
 
+/** One point of a speed-dependent engine power curve. */
+export interface PowerCurvePoint {
+  /** vehicle speed, km/h */
+  speedKph: number;
+  /** engine power at that speed, kW */
+  powerKw: number;
+}
+
 export interface CarParams {
   /** low-speed tyre grip coefficient */
   mu: number;
@@ -463,6 +471,12 @@ export interface CarParams {
   massKg: number;
   /** combustion engine power, kW */
   powerKw: number;
+  /**
+   * Optional speed-dependent power curve (piecewise linear in speed,
+   * clamped at the end points). Empty/undefined keeps the constant
+   * `powerKw` behaviour.
+   */
+  powerCurve?: PowerCurvePoint[];
   /** aerodynamic downforce coefficient Cl·A, m² */
   downforce: number;
   /** aerodynamic drag coefficient Cd·A, m² */

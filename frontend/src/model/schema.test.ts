@@ -152,6 +152,31 @@ describe("project Zod schemas", () => {
     ).toBe(false);
   });
 
+  it("keeps an optional car power curve and defaults its absence", () => {
+    const withCurve = normalizeTrackProject({
+      name: "Curve",
+      closed: false,
+      points,
+      car: {
+        powerCurve: [
+          { speedKph: 290, powerKw: 750 },
+          { speedKph: 340, powerKw: 500 },
+        ],
+      },
+    });
+    expect(withCurve.car.powerCurve).toEqual([
+      { speedKph: 290, powerKw: 750 },
+      { speedKph: 340, powerKw: 500 },
+    ]);
+
+    const withoutCurve = normalizeTrackProject({
+      name: "Flat",
+      closed: false,
+      points,
+    });
+    expect(withoutCurve.car.powerCurve).toBeUndefined();
+  });
+
   it("defaults non-array sections instead of rejecting the project", () => {
     const normalized = normalizeTrackProject({
       name: "Sections",

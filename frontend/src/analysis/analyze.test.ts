@@ -261,6 +261,24 @@ describe("analyzeTrack", () => {
     expect(downhill.lapTimeS).toBeLessThan(flat.lapTimeS);
   });
 
+  it("loses substantial speed on a long climb at full throttle", () => {
+    const makeStraight = (risePerPoint: number) =>
+      Array.from({ length: 6 }, (_, i) => ({
+        ...point(`c${i}`, 47.57, 19.04 + i * 0.01),
+        eleMode: "manual" as const,
+        eleManual: i * risePerPoint,
+      }));
+    const flat = analyzeTrack(makeStraight(0), false, DEFAULT_CAR);
+    const uphill = analyzeTrack(makeStraight(60), false, DEFAULT_CAR);
+    const n = flat.speedKph.length;
+
+    // The uphill gravity term is amplified (UPHILL_GRADE_FACTOR), so a
+    // sustained ~8% climb at full throttle costs well over 15 km/h of
+    // exit speed versus the flat straight.
+    expect(uphill.speedKph[n - 1]).toBeLessThan(flat.speedKph[n - 1] - 15);
+    expect(Math.min(...uphill.gradeAccelMS2.slice(0, n - 1))).toBeLessThan(-1);
+  });
+
   it("keeps lateral acceleration inside the tyre model cap", () => {
     const analysis = analyzeTrack(tightCircle, true, DEFAULT_CAR);
 

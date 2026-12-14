@@ -153,6 +153,23 @@ export const carSchema = z
       .finite()
       .catch(DEFAULT_CAR.powerKw)
       .transform((value) => Math.max(0, value)),
+    powerCurve: z
+      .array(
+        z.object({
+          speedKph: z
+            .number()
+            .finite()
+            .catch(0)
+            .transform((value) => clamp(value, 0, 500)),
+          powerKw: z
+            .number()
+            .finite()
+            .catch(DEFAULT_CAR.powerKw)
+            .transform((value) => clamp(value, 0, 2000)),
+        }),
+      )
+      .optional()
+      .catch(undefined),
     downforce: z
       .number()
       .finite()

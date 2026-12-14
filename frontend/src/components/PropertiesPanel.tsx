@@ -1038,6 +1038,68 @@ export function PropertiesPanel() {
             suffix="кВт"
             onChange={(powerKw) => updateCar({ powerKw })}
           />
+          <p className="panel-hint">
+            Кривая мощности от скорости: пусто — постоянная мощность выше;
+            между точками — линейная интерполяция, вне диапазона — крайние
+            значения.
+          </p>
+          {(car.powerCurve ?? []).map((point, index) => {
+            const updatePoint = (patch: Partial<typeof point>) => {
+              const next = (car.powerCurve ?? []).map((item, itemIndex) =>
+                itemIndex === index ? { ...item, ...patch } : item,
+              );
+              updateCar({ powerCurve: next });
+            };
+            return (
+              <div key={index}>
+                <NumberField
+                  label={`Точка ${index + 1}: скорость`}
+                  value={point.speedKph}
+                  step={10}
+                  min={0}
+                  max={500}
+                  suffix="км/ч"
+                  onChange={(speedKph) => updatePoint({ speedKph })}
+                />
+                <NumberField
+                  label={`Точка ${index + 1}: мощность`}
+                  value={point.powerKw}
+                  step={10}
+                  min={0}
+                  max={2000}
+                  suffix="кВт"
+                  onChange={(powerKw) => updatePoint({ powerKw })}
+                />
+                <button
+                  type="button"
+                  className="chip-toggle"
+                  onClick={() =>
+                    updateCar({
+                      powerCurve: (car.powerCurve ?? []).filter(
+                        (_, itemIndex) => itemIndex !== index,
+                      ),
+                    })
+                  }
+                >
+                  Удалить точку
+                </button>
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            className="chip-toggle"
+            onClick={() =>
+              updateCar({
+                powerCurve: [
+                  ...(car.powerCurve ?? []),
+                  { speedKph: 290, powerKw: car.powerKw },
+                ],
+              })
+            }
+          >
+            Добавить точку кривой
+          </button>
           <NumberField
             label="Прижимная сила"
             value={car.downforce}

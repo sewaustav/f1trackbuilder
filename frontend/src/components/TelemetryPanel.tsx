@@ -14,7 +14,7 @@ import { formatLapTime, formatLength } from "../utils/format";
 import { SPEED_COLOR_STOPS, speedGradientCss } from "../utils/speedColors";
 
 const W = 1200;
-const H = 560;
+const H = 440;
 const PAD = { left: 54, right: 22, top: 22, bottom: 34 };
 const SPEED_TOP = PAD.top;
 const SPEED_BOTTOM = 250;
@@ -24,10 +24,6 @@ const THROTTLE_TOP = SPEED_BOTTOM + 20;
 const THROTTLE_BOTTOM = THROTTLE_TOP + LANE_H;
 const BRAKE_TOP = THROTTLE_BOTTOM + LANE_GAP;
 const BRAKE_BOTTOM = BRAKE_TOP + LANE_H;
-const GRADE_TOP = BRAKE_BOTTOM + LANE_GAP;
-const GRADE_BOTTOM = GRADE_TOP + LANE_H;
-const ACCEL_TOP = GRADE_BOTTOM + LANE_GAP;
-const ACCEL_BOTTOM = ACCEL_TOP + LANE_H;
 const PLOT_W = W - PAD.left - PAD.right;
 
 interface TelemetrySample {
@@ -35,12 +31,6 @@ interface TelemetrySample {
   speed: number;
   throttle: number;
   brake: number;
-  gradePct: number;
-  accel: number;
-  thrust: number;
-  drag: number;
-  rolling: number;
-  gradeAccel: number;
 }
 
 interface TelemetryPanelProps {
@@ -114,24 +104,6 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
   const lapSpeed = analysis.lapSpeedKph?.length ? analysis.lapSpeedKph : analysis.speedKph;
   const lapThrottle = analysis.lapThrottle?.length ? analysis.lapThrottle : analysis.throttle;
   const lapBrake = analysis.lapBrake?.length ? analysis.lapBrake : analysis.brake;
-  const lapAccel = analysis.lapLongAccelMS2?.length
-    ? analysis.lapLongAccelMS2
-    : analysis.longAccelMS2;
-  const lapGradePct = analysis.lapGradePct?.length
-    ? analysis.lapGradePct
-    : lapStations.map((station) => station.gradePct);
-  const lapThrust = analysis.lapThrustAccelMS2?.length
-    ? analysis.lapThrustAccelMS2
-    : analysis.thrustAccelMS2;
-  const lapDragAccel = analysis.lapDragAccelMS2?.length
-    ? analysis.lapDragAccelMS2
-    : analysis.dragAccelMS2;
-  const lapRollingAccel = analysis.lapRollingAccelMS2?.length
-    ? analysis.lapRollingAccelMS2
-    : analysis.rollingAccelMS2;
-  const lapGradeAccel = analysis.lapGradeAccelMS2?.length
-    ? analysis.lapGradeAccelMS2
-    : analysis.gradeAccelMS2;
 
   const series = useMemo<TelemetrySample[]>(
     () =>
@@ -140,25 +112,8 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
         speed: lapSpeed[index] ?? 0,
         throttle: lapThrottle[index] ?? 0,
         brake: lapBrake[index] ?? 0,
-        gradePct: lapGradePct[index] ?? station.gradePct,
-        accel: lapAccel[index] ?? 0,
-        thrust: lapThrust[index] ?? 0,
-        drag: lapDragAccel[index] ?? 0,
-        rolling: lapRollingAccel[index] ?? 0,
-        gradeAccel: lapGradeAccel[index] ?? 0,
       })),
-    [
-      lapStations,
-      lapSpeed,
-      lapThrottle,
-      lapBrake,
-      lapGradePct,
-      lapAccel,
-      lapThrust,
-      lapDragAccel,
-      lapRollingAccel,
-      lapGradeAccel,
-    ],
+    [lapStations, lapSpeed, lapThrottle, lapBrake],
   );
 
   const displayCorners = useMemo(
@@ -194,26 +149,6 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
     const lo = Math.max(0, Math.floor((min - 15) / 20) * 20);
     const hi = Math.max(lo + 20, Math.ceil((max + 15) / 20) * 20);
     return { min: lo, max: hi };
-  }, [series]);
-
-  const gradeRange = useMemo(() => {
-    let maxAbs = 2;
-    for (const sample of series) {
-      maxAbs = Math.max(maxAbs, Math.abs(sample.gradePct));
-    }
-    return { min: -maxAbs, max: maxAbs };
-  }, [series]);
-
-  const accelRange = useMemo(() => {
-    let range = 4;
-    for (const sample of series) {
-      range = Math.max(range, sample.thrust);
-      range = Math.max(
-        range,
-        Math.abs(sample.drag + sample.rolling + sample.gradeAccel),
-      );
-    }
-    return range;
   }, [series]);
 
   const gradientStops = useMemo(() => {
@@ -255,15 +190,6 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
     SPEED_BOTTOM - ((value - speedRange.min) / speedSpan) * (SPEED_BOTTOM - SPEED_TOP);
   const yLane = (value: number, top: number, bottom: number) =>
     bottom - clamp(value, 0, 1) * (bottom - top);
-  const gradeSpan = Math.max(0.001, gradeRange.max - gradeRange.min);
-  const yGrade = (value: number) =>
-    GRADE_BOTTOM -
-    ((clamp(value, gradeRange.min, gradeRange.max) - gradeRange.min) / gradeSpan) *
-      (GRADE_BOTTOM - GRADE_TOP);
-  const accelZeroY = (ACCEL_TOP + ACCEL_BOTTOM) / 2;
-  const yAccel = (value: number) =>
-    accelZeroY -
-    (clamp(value, -accelRange, accelRange) / accelRange) * ((ACCEL_BOTTOM - ACCEL_TOP) / 2);
 
   const linePath = (data: TelemetrySample[], y: (sample: TelemetrySample) => number) =>
     data
@@ -284,19 +210,6 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
       .reverse()
       .join(" ");
     return `${linePath(data, y)} ${ground} Z`;
-  };
-
-  const bandPath = (
-    data: TelemetrySample[],
-    yTop: (sample: TelemetrySample) => number,
-    yBottom: (sample: TelemetrySample) => number,
-  ) => {
-    if (data.length < 2) return "";
-    const bottom = data
-      .map((sample) => `L${x(sample.s).toFixed(1)},${yBottom(sample).toFixed(1)}`)
-      .reverse()
-      .join(" ");
-    return `${linePath(data, yTop)} ${bottom} Z`;
   };
 
   const localX = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -347,7 +260,7 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
   const hoverIndex = hoverS === null ? null : nearestIndex(series, hoverS);
   const hover = hoverIndex === null ? null : series[hoverIndex];
   const hoverX = hover ? x(hover.s) : 0;
-  const tooltipW = 224;
+  const tooltipW = 196;
   const tooltipX = hover
     ? hoverX + 12 + tooltipW > W - PAD.right
       ? hoverX - tooltipW - 12
@@ -386,7 +299,7 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
           <div className="telemetry-heading">
             <span className="panel-title telemetry-title">Телеметрия</span>
             <span className="telemetry-subtitle">
-              скорость · газ · тормоз · уклон · продольное ускорение по дистанции
+              скорость · газ · тормоз по дистанции
             </span>
           </div>
           <div className="telemetry-stats">
@@ -435,18 +348,6 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
           <span className="telemetry-legend-item">
             <i className="telemetry-swatch brake" /> Тормоз
           </span>
-          <span className="telemetry-legend-item">
-            <i className="telemetry-swatch grade" /> Уклон, %
-          </span>
-          <span className="telemetry-legend-item">
-            <i className="telemetry-swatch thrust" /> Тяга
-          </span>
-          <span className="telemetry-legend-item">
-            <i className="telemetry-swatch drag" /> Сопротивление
-          </span>
-          <span className="telemetry-legend-item">
-            <i className="telemetry-swatch rolling" /> Качение
-          </span>
           <span className="telemetry-scale" title="Раскраска racing line на карте">
             <span className="telemetry-scale-bar" style={{ background: speedGradientCss() }} />
             <span className="telemetry-scale-labels">
@@ -486,7 +387,7 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
                   x={PAD.left}
                   y={SPEED_TOP}
                   width={PLOT_W}
-                  height={ACCEL_BOTTOM - SPEED_TOP}
+                  height={BRAKE_BOTTOM - SPEED_TOP}
                 />
               </clipPath>
               <linearGradient
@@ -544,7 +445,7 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
                   x1={x(tick.s)}
                   x2={x(tick.s)}
                   y1={SPEED_TOP}
-                  y2={ACCEL_BOTTOM}
+                  y2={BRAKE_BOTTOM}
                   className="telemetry-grid"
                 />
               ))}
@@ -574,7 +475,7 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
                     x1={x(corner.lapApexS)}
                     x2={x(corner.lapApexS)}
                     y1={SPEED_TOP}
-                    y2={ACCEL_BOTTOM}
+                    y2={BRAKE_BOTTOM}
                     className="telemetry-corner"
                   />
                   <text
@@ -593,7 +494,7 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
                     x1={x(0)}
                     x2={x(0)}
                     y1={SPEED_TOP - 2}
-                    y2={ACCEL_BOTTOM}
+                    y2={BRAKE_BOTTOM}
                     className="telemetry-sf"
                   />
                   <text
@@ -652,82 +553,13 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
                 className="telemetry-brake-line"
               />
 
-              <line
-                x1={PAD.left}
-                x2={W - PAD.right}
-                y1={yGrade(0)}
-                y2={yGrade(0)}
-                className="telemetry-grid"
-              />
-              <path
-                d={areaPath(
-                  viewSeries,
-                  (sample) => yGrade(sample.gradePct),
-                  yGrade(0),
-                )}
-                className="telemetry-grade-area"
-                stroke="none"
-              />
-              <path
-                d={linePath(viewSeries, (sample) => yGrade(sample.gradePct))}
-                className="telemetry-grade-line"
-              />
-
-              <line
-                x1={PAD.left}
-                x2={W - PAD.right}
-                y1={accelZeroY}
-                y2={accelZeroY}
-                className="telemetry-grid"
-              />
-              <path
-                d={bandPath(
-                  viewSeries,
-                  (sample) => yAccel(sample.thrust),
-                  () => accelZeroY,
-                )}
-                className="telemetry-force-thrust"
-                stroke="none"
-              />
-              <path
-                d={bandPath(
-                  viewSeries,
-                  () => accelZeroY,
-                  (sample) => yAccel(sample.drag),
-                )}
-                className="telemetry-force-drag"
-                stroke="none"
-              />
-              <path
-                d={bandPath(
-                  viewSeries,
-                  (sample) => yAccel(sample.drag),
-                  (sample) => yAccel(sample.drag + sample.rolling),
-                )}
-                className="telemetry-force-rolling"
-                stroke="none"
-              />
-              <path
-                d={bandPath(
-                  viewSeries,
-                  (sample) => yAccel(sample.drag + sample.rolling),
-                  (sample) => yAccel(sample.drag + sample.rolling + sample.gradeAccel),
-                )}
-                className="telemetry-force-grade"
-                stroke="none"
-              />
-              <path
-                d={linePath(viewSeries, (sample) => yAccel(sample.accel))}
-                className="telemetry-force-sum"
-              />
-
               {hover ? (
                 <>
                   <line
                     x1={hoverX}
                     x2={hoverX}
                     y1={SPEED_TOP}
-                    y2={ACCEL_BOTTOM}
+                    y2={BRAKE_BOTTOM}
                     className="telemetry-cursor"
                   />
                   <circle
@@ -748,47 +580,22 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
                     r={3}
                     className="telemetry-cursor-dot brake"
                   />
-                  <circle
-                    cx={hoverX}
-                    cy={yGrade(hover.gradePct)}
-                    r={3}
-                    className="telemetry-cursor-dot grade"
-                  />
-                  <circle
-                    cx={hoverX}
-                    cy={yAccel(hover.accel)}
-                    r={3}
-                    className="telemetry-cursor-dot accel"
-                  />
                   <g transform={`translate(${tooltipX}, ${SPEED_TOP + 8})`}>
                     <rect
                       width={tooltipW}
-                      height={104}
+                      height={62}
                       rx={6}
                       className="telemetry-tooltip-bg"
                     />
                     <text x={10} y={18} className="telemetry-tooltip-title">
                       {formatDistance(hover.s, lengthM)}
                     </text>
-                    <text x={10} y={34} className="telemetry-tooltip-text">
+                    <text x={10} y={35} className="telemetry-tooltip-text">
                       Скорость {Math.round(hover.speed)} км/ч
                     </text>
-                    <text x={10} y={50} className="telemetry-tooltip-text">
+                    <text x={10} y={52} className="telemetry-tooltip-text">
                       Газ {Math.round(hover.throttle * 100)}% · тормоз{" "}
                       {Math.round(hover.brake * 100)}%
-                    </text>
-                    <text x={10} y={66} className="telemetry-tooltip-text">
-                      Уклон {hover.gradePct >= 0 ? "+" : ""}
-                      {hover.gradePct.toFixed(1)}% · a{" "}
-                      {hover.accel >= 0 ? "+" : ""}
-                      {hover.accel.toFixed(1)} м/с²
-                    </text>
-                    <text x={10} y={82} className="telemetry-tooltip-text">
-                      Тяга +{hover.thrust.toFixed(1)} · сопр{" "}
-                      {hover.drag.toFixed(1)} · кач {hover.rolling.toFixed(1)}
-                    </text>
-                    <text x={10} y={98} className="telemetry-tooltip-text">
-                      Уклон-сила {hover.gradeAccel.toFixed(1)} м/с²
                     </text>
                   </g>
                 </>
@@ -799,7 +606,7 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
                   x={brushRect.x}
                   y={SPEED_TOP}
                   width={brushRect.width}
-                  height={ACCEL_BOTTOM - SPEED_TOP}
+                  height={BRAKE_BOTTOM - SPEED_TOP}
                   className="telemetry-brush"
                 />
               ) : null}
@@ -843,54 +650,6 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
                 className="telemetry-lane-label brake"
               >
                 Тормоз
-              </text>
-              <text
-                x={PAD.left - 8}
-                y={(GRADE_TOP + GRADE_BOTTOM) / 2 + 3}
-                textAnchor="end"
-                className="telemetry-lane-label grade"
-              >
-                Уклон
-              </text>
-              <text
-                x={PAD.left - 8}
-                y={(ACCEL_TOP + ACCEL_BOTTOM) / 2 + 3}
-                textAnchor="end"
-                className="telemetry-lane-label accel"
-              >
-                a прод.
-              </text>
-              <text
-                x={W - PAD.right}
-                y={GRADE_TOP + 10}
-                textAnchor="end"
-                className="telemetry-axis-label"
-              >
-                +{gradeRange.max.toFixed(0)}%
-              </text>
-              <text
-                x={W - PAD.right}
-                y={GRADE_BOTTOM - 3}
-                textAnchor="end"
-                className="telemetry-axis-label"
-              >
-                {gradeRange.min.toFixed(0)}%
-              </text>
-              <text
-                x={W - PAD.right}
-                y={ACCEL_TOP + 10}
-                textAnchor="end"
-                className="telemetry-axis-label"
-              >
-                +{accelRange.toFixed(0)} м/с²
-              </text>
-              <text
-                x={W - PAD.right}
-                y={ACCEL_BOTTOM - 3}
-                textAnchor="end"
-                className="telemetry-axis-label"
-              >
-                −{accelRange.toFixed(0)} м/с²
               </text>
               <text
                 x={W - PAD.right}
