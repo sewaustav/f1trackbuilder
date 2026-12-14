@@ -11,6 +11,8 @@ import {
 } from "../analysis/input";
 import { useAuthStore } from "../auth/store";
 import { EXPORT_FORMATS, exportTrack, type ExportFormat } from "../export";
+import { buildSvgTrack } from "../export/svg";
+import { svgToPngBlob } from "../export/png";
 import { requestNewProject } from "../editor/useUnsavedGuard";
 import { AccountMenu } from "./AccountMenu";
 
@@ -44,7 +46,7 @@ export function Header() {
   const [exportFormat, setExportFormat] = useState<ExportFormat>("geojson");
   const [health, setHealth] = useState<Health>("checking");
 
-  const handleExport = () => {
+  const handleExport = async () => {
     const state = useProjectStore.getState();
     if (state.points.length < 2) {
       showNotice("Поставь минимум две точки, чтобы экспортировать трассу");
@@ -56,8 +58,15 @@ export function Header() {
       const signature = analysisSignature(input);
       const analysis = cachedAnalysis(signature) ?? analyzeInput(input);
       const project = selectTrackProject(state);
-      const text = exportTrack(exportFormat, { project, analysis });
-      const blob = new Blob([text], { type: info?.mime ?? "application/octet-stream" });
+      const blob =
+        exportFormat === "png"
+          ? await (async () => {
+              const rendered = buildSvgTrack({ project, analysis });
+              return svgToPngBlob(rendered.svg, rendered.width, rendered.height);
+            })()
+          : new Blob([exportTrack(exportFormat, { project, analysis })], {
+              type: info?.mime ?? "application/octet-stream",
+            });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;

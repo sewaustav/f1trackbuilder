@@ -11,12 +11,20 @@ import {
 } from "../geometry/trackShape";
 import { buildPitLaneLine } from "../geometry/pitLane";
 import type { TrackProject } from "../model/types";
+import { buildSvgTrack } from "./svg";
 
 /**
  * Export extension point. Adding a format is a matter of adding an entry here
  * and implementing the matching branch in `exportTrack`.
  */
-export type ExportFormat = "geojson" | "gpx" | "kml" | "svg" | "obj" | "f1tb";
+export type ExportFormat =
+  | "geojson"
+  | "png"
+  | "gpx"
+  | "kml"
+  | "svg"
+  | "obj"
+  | "f1tb";
 
 export interface ExportFormatInfo {
   id: ExportFormat;
@@ -35,6 +43,15 @@ export const EXPORT_FORMATS: ExportFormatInfo[] = [
     mime: "application/geo+json",
     description:
       "Трасса, поребрики, зоны вылета, сооружения, барьеры, инфраструктура, повороты и пит-лейн слоями.",
+    ready: true,
+  },
+  {
+    id: "png",
+    label: "PNG (контур)",
+    extension: ".png",
+    mime: "image/png",
+    description:
+      "Картинка трассы: контур, поребрики, гоночная линия по скорости, SM-участки.",
     ready: true,
   },
   {
@@ -59,7 +76,7 @@ export const EXPORT_FORMATS: ExportFormatInfo[] = [
     extension: ".svg",
     mime: "image/svg+xml",
     description: "Векторная схема трассы для печати и презентаций.",
-    ready: false,
+    ready: true,
   },
   {
     id: "obj",
@@ -90,8 +107,11 @@ interface GeoJsonFeature {
   geometry: unknown;
 }
 
-/** Ready-to-use GeoJSON export. Other formats plug into the same switch. */
+/** Ready-to-use GeoJSON/SVG export. PNG goes through svgToPngBlob. */
 export function exportTrack(format: ExportFormat, input: ExportInput): string {
+  if (format === "svg") {
+    return buildSvgTrack(input).svg;
+  }
   if (format !== "geojson") {
     const info = EXPORT_FORMATS.find((item) => item.id === format);
     throw new Error(`Формат ${info?.label ?? format} пока не реализован`);
