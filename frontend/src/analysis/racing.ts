@@ -327,6 +327,15 @@ const CURVATURE_MIN_WINDOW_M = 30;
  */
 const CURVATURE_TIGHT_RADIUS_M = 25;
 const CURVATURE_LONG_WINDOW_M = 60;
+/**
+ * Fast-sweeper override: stations whose adaptive-window radius exceeds
+ * this threshold are re-measured with a longer fixed window, so a fast
+ * sweeper (e.g. Pouhon entry) is not measured as a short kink at the
+ * turn-in. Bounded to genuinely fast arcs; tighter corners keep the
+ * adaptive window (and the tight override above).
+ */
+const CURVATURE_FAST_RADIUS_M = 120;
+const CURVATURE_FAST_WINDOW_M = 70;
 
 /** Signed curvature (1/m) for a polyline sampled from the track. */
 export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
@@ -347,7 +356,10 @@ export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
     180;
 
   /** Curvature from a fixed-length symmetric window (no stops/target). */
-  const fixedWindowCurvature = (i: number): number => {
+  const fixedWindowCurvature = (
+    i: number,
+    windowM: number = CURVATURE_LONG_WINDOW_M,
+  ): number => {
     let jPrev = i;
     let jNext = i;
     let dPrev = 0;
@@ -355,7 +367,7 @@ export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
     let dTheta = 0;
     for (let guard = 0; guard < count; guard++) {
       const arc = (dPrev + dNext) * 0.5;
-      if (dPrev > 0 && dNext > 0 && arc >= CURVATURE_LONG_WINDOW_M) break;
+      if (dPrev > 0 && dNext > 0 && arc >= windowM) break;
       const prevIndex = stepBack(jPrev);
       const nextIndex = stepForward(jNext);
       const canPrev =
@@ -462,6 +474,11 @@ export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
     curv[i] = (dTheta * DEG) / arc;
     if (Math.abs(curv[i]) > 1 / CURVATURE_TIGHT_RADIUS_M) {
       curv[i] = fixedWindowCurvature(i);
+    } else if (
+      Math.abs(curv[i]) > 0 &&
+      1 / Math.abs(curv[i]) > CURVATURE_FAST_RADIUS_M
+    ) {
+      curv[i] = fixedWindowCurvature(i, CURVATURE_FAST_WINDOW_M);
     }
   }
   for (let i = count; i < n; i++) curv[i] = curv[i - count];
