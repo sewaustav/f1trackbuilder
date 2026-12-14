@@ -493,7 +493,7 @@ export interface SegmentInput {
   fromId: string;
   toId: string;
   widthM?: number;
-  surface?: "asphalt";
+  surface?: "asphalt" | "asphalt_grippy" | "asphalt_worn";
   eleOverride?: number;
   bankingOverrideDeg?: number;
 }

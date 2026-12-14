@@ -24,6 +24,7 @@ function station(
     gradePct,
     bankingDeg,
     widthM: 12,
+    surfaceGripFactor: 1,
     curvature: 0,
     radiusM: 1e7,
     controlIndex: null,
