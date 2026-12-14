@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeTrackProject } from "../export/import";
 import {
   barrierSchema,
+  carSchema,
   parseSegmentInput,
   pointSchema,
   runoffSectionSchema,
@@ -185,6 +186,20 @@ describe("project Zod schemas", () => {
       points,
     });
     expect(withoutCurve.car.powerCurve).toBeUndefined();
+  });
+
+  it("parses straight mode with defaults and clamps ranges", () => {
+    const parsed = carSchema.parse({
+      straightMode: { drag: 0.75 },
+    });
+    expect(parsed.straightMode).toEqual({
+      drag: 0.75,
+    });
+    expect(
+      carSchema.parse({ straightMode: { drag: 0.75, radiusM: 9000 } })
+        .straightMode?.radiusM,
+    ).toBe(2000);
+    expect(carSchema.parse({}).straightMode).toBeUndefined();
   });
 
   it("defaults non-array sections instead of rejecting the project", () => {

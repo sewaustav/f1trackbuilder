@@ -8,6 +8,7 @@ export type Tool =
   | "kerb"
   | "runoff"
   | "structure"
+  | "straight"
   | "pit"
   | "pitLimit"
   | "barrier"
@@ -151,6 +152,18 @@ export type KerbType =
   | "sawtooth";
 
 export type KerbSide = "left" | "right" | "both";
+
+/**
+ * Explicit straight section where active-aero straight mode may run
+ * (distances along the centerline, meters; endS < startS wraps through
+ * the finish on closed circuits). Sections are validated in the editor
+ * against the line curvature: a section covering a corner is rejected.
+ */
+export interface StraightSection {
+  id: string;
+  startS: number;
+  endS: number;
+}
 
 /**
  * Track surface kinds. A track can mix surfaces per control point or per
@@ -493,6 +506,22 @@ export interface SegmentSelection {
   toId: string;
 }
 
+/**
+ * Active-aero "straight mode": on straights (inside explicit
+ * straight sections) drag is reduced; downforce is never
+ * changed. Absent = mode off, base aero everywhere.
+ */
+export interface StraightModeParams {
+  /** drag Cd·A in straight mode, m² (downforce is never changed) */
+  drag: number;
+  /** line radius above which a station may be in straight mode, m (default 250) */
+  radiusM?: number;
+  /** straight mode is disabled this far before a corner, m (default 150) */
+  lookaheadM?: number;
+  /** aero blend distance around mode switches, m (default 30) */
+  transitionM?: number;
+}
+
 /** One point of a speed-dependent engine power curve. */
 export interface PowerCurvePoint {
   /** vehicle speed, km/h */
@@ -520,6 +549,11 @@ export interface CarParams {
    * `powerKw` behaviour.
    */
   powerCurve?: PowerCurvePoint[];
+  /**
+   * Optional active-aero straight mode (see StraightModeParams).
+   * Absent = off: base downforce/drag at every station.
+   */
+  straightMode?: StraightModeParams;
   /** aerodynamic downforce coefficient Cl·A, m² */
   downforce: number;
   /** aerodynamic drag coefficient Cd·A, m² */
@@ -540,6 +574,8 @@ export interface TrackProject {
   finishS?: number | null;
   /** kerb sections along the centerline */
   kerbs?: KerbSection[];
+  /** straight sections where straight mode (SM) may be active */
+  straightSections?: StraightSection[];
   /** optional per-segment overrides (width, surface, elevation, banking) */
   segments?: TrackSegment[];
   /** run-off zones outside the track edge */

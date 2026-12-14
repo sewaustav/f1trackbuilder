@@ -3,6 +3,7 @@ import type {
   KerbSection,
   RacingLineSettings,
   RunOffSection,
+  StraightSection,
   TerrainSample,
   TrackPoint,
   TrackSegment,
@@ -26,6 +27,7 @@ export interface AnalysisSource {
   startS: number | null;
   finishS: number | null;
   kerbs: KerbSection[];
+  straightSections: StraightSection[];
   runoffs: RunOffSection[];
   structures: TrackStructure[];
   segments: TrackSegment[];
@@ -42,6 +44,7 @@ export function analysisInputFromState(state: AnalysisSource): AnalysisInput {
       startS: state.startS,
       finishS: state.finishS,
       kerbs: state.kerbs,
+      straightSections: state.straightSections,
       runoffs: state.runoffs,
       structures: state.structures,
       segments: state.segments,
@@ -84,6 +87,7 @@ export function analysisSignature(input: AnalysisInput): string {
     primitive(input.options.startS),
     primitive(input.options.finishS),
     refId(input.options.kerbs),
+    refId(input.options.straightSections),
     refId(input.options.runoffs),
     refId(input.options.structures),
     refId(input.options.segments),

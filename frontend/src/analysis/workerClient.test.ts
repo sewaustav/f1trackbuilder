@@ -26,6 +26,7 @@ const state: AnalysisSource = {
   startS: null,
   finishS: null,
   kerbs: [],
+  straightSections: [],
   runoffs: [],
   structures: [],
   segments: [],

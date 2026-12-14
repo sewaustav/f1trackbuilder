@@ -7,6 +7,7 @@ import {
   type RacingLineMode,
   type RacingLineSettings,
   type RunOffSection,
+  type StraightSection,
   type TerrainSample,
   type TrackPoint,
   type TrackSegment,
@@ -18,6 +19,7 @@ import {
   type TrackProfile,
 } from "./profile";
 import { buildKerbLimits, combineSideLimits } from "./kerbs";
+import { inStraightSection } from "./straightSections";
 import { buildRunoffLimits } from "./runoffs";
 import { computeRacingLine, type RacingPoint } from "./racing";
 import {
@@ -184,6 +186,7 @@ export interface AnalyzeOptions {
   startS?: number | null;
   finishS?: number | null;
   kerbs?: KerbSection[];
+  straightSections?: StraightSection[];
   runoffs?: RunOffSection[];
   structures?: TrackStructure[];
   segments?: TrackSegment[];
@@ -427,11 +430,127 @@ export function cornerSpeed(
   return low;
 }
 
+const STRAIGHT_MODE_DEFAULT_RADIUS_M = 250;
+const STRAIGHT_MODE_DEFAULT_LOOKAHEAD_M = 150;
+const STRAIGHT_MODE_DEFAULT_TRANSITION_M = 30;
+
+/**
+ * Per-station effective car params with active-aero straight mode
+ * applied. A station is in straight mode when it lies inside an
+ * explicit straight section, the line radius there is large and no
+ * corner (radius below the threshold) lies within the lookahead
+ * distance ahead — the wings must be back in corner trim before
+ * braking. Downforce/drag blend linearly over ±transitionM around
+ * mode switches. Without `straightMode` (or without any straight
+ * section) every station simply gets the base car.
+ */
+export function buildStationCars(
+  stations: ProfileStation[],
+  curvature: number[],
+  car: CarParams,
+  closed: boolean,
+  straightSections: StraightSection[] = [],
+): CarParams[] {
+  const n = stations.length;
+  const count = closed && n > 1 ? n - 1 : n;
+  const sm = car.straightMode;
+  if (!sm || count === 0) return stations.map(() => car);
+
+  const radiusM =
+    sm.radiusM !== undefined && Number.isFinite(sm.radiusM) && sm.radiusM > 0
+      ? sm.radiusM
+      : STRAIGHT_MODE_DEFAULT_RADIUS_M;
+  const lookaheadM =
+    sm.lookaheadM !== undefined &&
+    Number.isFinite(sm.lookaheadM) &&
+    sm.lookaheadM >= 0
+      ? sm.lookaheadM
+      : STRAIGHT_MODE_DEFAULT_LOOKAHEAD_M;
+  const transitionM =
+    sm.transitionM !== undefined &&
+    Number.isFinite(sm.transitionM) &&
+    sm.transitionM >= 0
+      ? sm.transitionM
+      : STRAIGHT_MODE_DEFAULT_TRANSITION_M;
+
+  const ss = stations.slice(0, count).map((station) => station.s);
+  const length = closed && n > count ? stations[count].s : ss[count - 1] ?? 0;
+  const isCorner = new Array<boolean>(count).fill(false);
+  for (let i = 0; i < count; i++) {
+    const k = Math.abs(curvature[i] ?? 0);
+    isCorner[i] = k > 0 && 1 / k < radiusM;
+  }
+
+  const isStraight = new Array<boolean>(count).fill(false);
+  for (let i = 0; i < count; i++) {
+    let cornerAhead = false;
+    if (closed && length > 0) {
+      for (let step = 0; step < count; step++) {
+        const j = (i + step) % count;
+        const ahead = step === 0 ? 0 : (ss[j] - ss[i] + length) % length;
+        if (ahead > lookaheadM) break;
+        if (isCorner[j]) {
+          cornerAhead = true;
+          break;
+        }
+      }
+    } else {
+      for (let j = i; j < count && ss[j] - ss[i] <= lookaheadM; j++) {
+        if (isCorner[j]) {
+          cornerAhead = true;
+          break;
+        }
+      }
+    }
+    isStraight[i] =
+      !cornerAhead &&
+      straightSections.length > 0 &&
+      inStraightSection(ss[i], straightSections, closed);
+  }
+
+  const baseDf = Math.max(0, num(car.downforce, DEFAULT_CAR.downforce));
+  const baseDr = Math.max(0, num(car.drag, DEFAULT_CAR.drag));
+  const smDr = Math.max(0, num(sm.drag, baseDr));
+  const dfs = new Array<number>(count);
+  const drs = new Array<number>(count);
+  for (let i = 0; i < count; i++) {
+    // Downforce is never changed by straight mode.
+    dfs[i] = baseDf;
+    drs[i] = isStraight[i] ? smDr : baseDr;
+  }
+
+  if (transitionM > 0) {
+    const anchor = (index: number) =>
+      isStraight[index] ? { df: baseDf, dr: smDr } : { df: baseDf, dr: baseDr };
+    for (let b = 0; b < count; b++) {
+      const prev = closed ? (b - 1 + count) % count : b - 1;
+      if (prev < 0 || isStraight[b] === isStraight[prev]) continue;
+      const from = anchor(prev);
+      const to = anchor(b);
+      for (let j = 0; j < count; j++) {
+        const d = closed
+          ? ((ss[j] - ss[b] + length / 2) % length) - length / 2
+          : ss[j] - ss[b];
+        if (Math.abs(d) > transitionM) continue;
+        const t = clampUnit(0.5 + d / (2 * transitionM));
+        dfs[j] = from.df + (to.df - from.df) * t;
+        drs[j] = from.dr + (to.dr - from.dr) * t;
+      }
+    }
+  }
+
+  return stations.map((_, i) => {
+    const idx = i < count ? i : 0;
+    return { ...car, downforce: dfs[idx], drag: drs[idx] };
+  });
+}
+
 function computeSpeeds(
   profile: TrackProfile,
   curvature: number[],
   car: CarParams,
   closed: boolean,
+  straightSections: StraightSection[] = [],
 ): { speeds: number[]; lapTimeS: number; maxLateralG: number } {
   const stations = profile.stations;
   const n = stations.length;
@@ -441,12 +560,19 @@ function computeSpeeds(
   const vmax = Math.max(5, num(car.vmaxKph, DEFAULT_CAR.vmaxKph) / 3.6);
   const v = new Array<number>(count);
   const dsEdge = new Array<number>(count);
+  const cars = buildStationCars(
+    stations,
+    curvature,
+    car,
+    closed,
+    straightSections,
+  );
 
   const gripFactorAt = (index: number, speed: number): number => {
     const station = stations[index];
     const limit = lateralGripAtSpeed(
       speed,
-      car,
+      cars[index],
       bankingForTurn(station.bankingDeg, curvature[index]),
       station.gradePct,
       station.surfaceGripFactor,
@@ -469,7 +595,7 @@ function computeSpeeds(
     v[i] = cornerSpeed(
       curvature[i],
       stations[i].bankingDeg,
-      car,
+      cars[i],
       stations[i].gradePct,
       stations[i].surfaceGripFactor,
     );
@@ -490,7 +616,7 @@ function computeSpeeds(
       for (let k = 0; k < 3; k++) {
         const avg = (v[prev] + candidate) * 0.5;
         const net =
-          driveAccel(avg, car, gripFactorAt(i, avg)) -
+          driveAccel(avg, cars[i], gripFactorAt(i, avg)) -
           G * grade * (grade > 0 ? UPHILL_GRADE_FACTOR : 1);
         candidate = Math.sqrt(Math.max(0, v[prev] * v[prev] + 2 * net * ds));
       }
@@ -510,7 +636,7 @@ function computeSpeeds(
         const avg = (v[next] + candidate) * 0.5;
         const brake = Math.max(
           0,
-          brakeDecel(avg, car, gripFactorAt(i, avg)) +
+          brakeDecel(avg, cars[i], gripFactorAt(i, avg)) +
             G * grade * (grade > 0 ? UPHILL_GRADE_FACTOR : 1),
         );
         candidate = Math.sqrt(v[next] * v[next] + 2 * brake * ds);
@@ -538,6 +664,7 @@ function computeTelemetry(
   speeds: number[],
   car: CarParams,
   closed: boolean,
+  straightSections: StraightSection[] = [],
 ): {
   longAccelMS2: number[];
   throttle: number[];
@@ -570,6 +697,13 @@ function computeTelemetry(
   }
 
   const edges = closed ? count : count - 1;
+  const cars = buildStationCars(
+    stations,
+    curvature,
+    car,
+    closed,
+    straightSections,
+  );
 
   for (let i = 0; i < edges; i++) {
     const next = (i + 1) % count;
@@ -593,7 +727,7 @@ function computeTelemetry(
     // uphill sections where the engine is at full throttle.
     const lateralLimit = lateralGripAtSpeed(
       avg,
-      car,
+      cars[i],
       bankingForTurn(stations[i].bankingDeg, curvature[i] ?? 0),
       stations[i].gradePct,
       stations[i].surfaceGripFactor,
@@ -602,15 +736,15 @@ function computeTelemetry(
       avg * avg * Math.abs(curvature[i] ?? 0),
       lateralLimit,
     );
-    const dragDecelValue = dragDecel(avg, car);
+    const dragDecelValue = dragDecel(avg, cars[i]);
     const losses = dragDecelValue + ROLLING_DECEL;
     const engineAvail = Math.max(
       0.25,
-      driveAccel(avg, car, gripFactor) + losses,
+      driveAccel(avg, cars[i], gripFactor) + losses,
     );
     const brakeAvail = Math.max(
       0.25,
-      brakeDecel(avg, car, gripFactor) - losses,
+      brakeDecel(avg, cars[i], gripFactor) - losses,
     );
     // Use the same edge grade as the solver's forward/backward passes so
     // the pedal split and the force decomposition stay consistent with
@@ -858,6 +992,7 @@ export function analyzeTrack(
     lineCurvature,
     car,
     closed,
+    options.straightSections ?? [],
   );
   const {
     longAccelMS2,
@@ -873,6 +1008,7 @@ export function analyzeTrack(
     speeds,
     car,
     closed,
+    options.straightSections ?? [],
   );
 
   const n = profile.stations.length;

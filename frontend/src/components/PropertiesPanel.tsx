@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { useTrackAnalysis } from "../analysis/useTrackAnalysis";
+import { checkStraightSection } from "../analysis/straightSections";
 import { structureSpan } from "../analysis/structures";
 import { runHomologation } from "../analysis/homologation";
 import { useUiStore } from "../app/uiStore";
@@ -42,6 +43,11 @@ export function PropertiesPanel() {
   const startS = useProjectStore((s) => s.startS);
   const finishS = useProjectStore((s) => s.finishS);
   const kerbs = useProjectStore((s) => s.kerbs);
+  const straightSections = useProjectStore((s) => s.straightSections);
+  const selectedStraightId = useProjectStore((s) => s.selectedStraightId);
+  const updateStraightSection = useProjectStore((s) => s.updateStraightSection);
+  const deleteStraightSection = useProjectStore((s) => s.deleteStraightSection);
+  const selectStraight = useProjectStore((s) => s.selectStraight);
   const runoffs = useProjectStore((s) => s.runoffs);
   const structures = useProjectStore((s) => s.structures);
   const segments = useProjectStore((s) => s.segments);
@@ -141,6 +147,11 @@ export function PropertiesPanel() {
 
   const focusStructure = (id: string, fromS: number, toS: number) => {
     selectStructure(id);
+    focusDistance(sectionMid(fromS, toS));
+  };
+
+  const focusStraight = (id: string, fromS: number, toS: number) => {
+    selectStraight(id);
     focusDistance(sectionMid(fromS, toS));
   };
 
@@ -561,6 +572,101 @@ export function PropertiesPanel() {
                             </option>
                           ))}
                         </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {points.length >= 2 ? (
+        <section className="panel-section">
+          <h2 className="panel-title">SM-участки · {straightSections.length}</h2>
+          <div className="panel-body">
+            <p className="panel-hint">
+              Инструмент <kbd>X</kbd>: два клика по прямой задают участок
+              открытого крыла. Редактор не даст создать участок с поворотом
+              внутри. Без участков SM не активируется, даже если включён в
+              параметрах авто ниже.
+            </p>
+            {straightSections.length === 0 ? (
+              <p className="corner-empty">SM-участков пока нет.</p>
+            ) : listsCollapsed ? (
+              <p className="panel-hint">Список свёрнут · {straightSections.length}</p>
+            ) : (
+              <div className="kerb-list">
+                {straightSections.map((section, i) => {
+                  const check = checkStraightSection(
+                    analysis.profile.stations,
+                    analysis.lineCurvature,
+                    section,
+                    closed,
+                    car.straightMode?.radiusM ?? 250,
+                  );
+                  const minR = Number.isFinite(check.minRadiusM)
+                    ? `${Math.round(check.minRadiusM)} м`
+                    : "∞";
+                  return (
+                    <div
+                      key={section.id}
+                      className={`kerb-row${selectedStraightId === section.id ? " selected" : ""}`}
+                      onClick={() =>
+                        focusStraight(section.id, section.startS, section.endS)
+                      }
+                      title="Перейти к SM-участку"
+                    >
+                      <div className="kerb-row-top">
+                        <span
+                          className="kerb-swatch"
+                          style={{ background: "#22d3ee" }}
+                        />
+                        <b>SM-участок {i + 1}</b>
+                        <button
+                          type="button"
+                          className="kerb-delete"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteStraightSection(section.id);
+                          }}
+                          title="Удалить SM-участок"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div className="kerb-row-meta">
+                        {Math.round(section.startS)}–{Math.round(section.endS)} м
+                        {section.endS < section.startS ? " · через финиш" : ""} ·{" "}
+                        {check.ok
+                          ? `прямая, мин. R ${minR}`
+                          : `ПОВОРОТ: мин. R ${minR} на ${Math.round(check.minRadiusS)} м — SM заблокирован`}
+                      </div>
+                      <div
+                        className="kerb-row-controls"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <NumberField
+                          label="Начало"
+                          value={section.startS}
+                          step={10}
+                          min={0}
+                          suffix="м"
+                          onChange={(startS) =>
+                            updateStraightSection(section.id, { startS })
+                          }
+                        />
+                        <NumberField
+                          label="Конец"
+                          value={section.endS}
+                          step={10}
+                          min={0}
+                          suffix="м"
+                          onChange={(endS) =>
+                            updateStraightSection(section.id, { endS })
+                          }
+                        />
                       </div>
                     </div>
                   );
@@ -1143,6 +1249,74 @@ export function PropertiesPanel() {
           >
             Добавить точку кривой
           </button>
+          <label className="checkbox-field">
+            <input
+              type="checkbox"
+              checked={car.straightMode !== undefined}
+              onChange={(e) =>
+                updateCar({
+                  straightMode: e.target.checked
+                    ? { drag: 0.9, radiusM: 250, lookaheadM: 150, transitionM: 30 }
+                    : undefined,
+                })
+              }
+            />
+            <span>SM: открытое крыло на прямых</span>
+          </label>
+          {car.straightMode ? (
+            <>
+              <NumberField
+                label="SM: сопротивление на прямой"
+                value={car.straightMode.drag}
+                step={0.05}
+                min={0}
+                max={8}
+                suffix="Cd·A, м²"
+                onChange={(drag) =>
+                  updateCar({ straightMode: { ...car.straightMode!, drag } })
+                }
+              />
+              <NumberField
+                label="SM: радиус прямых от"
+                value={car.straightMode.radiusM ?? 250}
+                step={10}
+                min={50}
+                max={2000}
+                suffix="м"
+                onChange={(radiusM) =>
+                  updateCar({
+                    straightMode: { ...car.straightMode!, radiusM },
+                  })
+                }
+              />
+              <NumberField
+                label="SM: закрытие перед поворотом"
+                value={car.straightMode.lookaheadM ?? 150}
+                step={10}
+                min={0}
+                max={1000}
+                suffix="м"
+                onChange={(lookaheadM) =>
+                  updateCar({
+                    straightMode: { ...car.straightMode!, lookaheadM },
+                  })
+                }
+              />
+              <NumberField
+                label="SM: переход аэродинамики"
+                value={car.straightMode.transitionM ?? 30}
+                step={5}
+                min={0}
+                max={300}
+                suffix="м"
+                onChange={(transitionM) =>
+                  updateCar({
+                    straightMode: { ...car.straightMode!, transitionM },
+                  })
+                }
+              />
+            </>
+          ) : null}
           <NumberField
             label="Прижимная сила"
             value={car.downforce}

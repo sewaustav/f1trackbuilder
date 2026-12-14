@@ -174,6 +174,49 @@ export const carSchema = z
       )
       .optional()
       .catch(undefined),
+    straightMode: z
+      .object({
+        drag: z
+          .number()
+          .finite()
+          .catch(0.9)
+          .transform((value) => clamp(value, 0, 8)),
+        radiusM: z
+          .number()
+          .finite()
+          .nullish()
+          .transform((value) =>
+            value === null || value === undefined
+              ? undefined
+              : clamp(value, 50, 2000),
+          )
+          .catch(undefined)
+          .optional(),
+        lookaheadM: z
+          .number()
+          .finite()
+          .nullish()
+          .transform((value) =>
+            value === null || value === undefined
+              ? undefined
+              : clamp(value, 0, 1000),
+          )
+          .catch(undefined)
+          .optional(),
+        transitionM: z
+          .number()
+          .finite()
+          .nullish()
+          .transform((value) =>
+            value === null || value === undefined
+              ? undefined
+              : clamp(value, 0, 300),
+          )
+          .catch(undefined)
+          .optional(),
+      })
+      .optional()
+      .catch(undefined),
     downforce: z
       .number()
       .finite()
@@ -211,6 +254,20 @@ export const kerbSchema = z.object({
     .enum(enumValues(KERB_TYPES.map((kerb) => kerb.value)))
     .catch("painted"),
   side: sideSchema,
+  startS: z
+    .number()
+    .finite()
+    .catch(0)
+    .transform((value) => Math.max(0, value)),
+  endS: z
+    .number()
+    .finite()
+    .catch(0)
+    .transform((value) => Math.max(0, value)),
+});
+
+export const straightSectionSchema = z.object({
+  id: z.string().optional().catch(undefined).transform(idOrNew),
   startS: z
     .number()
     .finite()
@@ -447,6 +504,7 @@ export const trackProjectSchema = z.object({
   startS: z.number().nullable(),
   finishS: z.number().nullable(),
   kerbs: z.array(kerbSchema),
+  straightSections: z.array(straightSectionSchema).optional().catch([]),
   runoffs: z
     .array(runoffSectionSchema)
     .transform((items) =>

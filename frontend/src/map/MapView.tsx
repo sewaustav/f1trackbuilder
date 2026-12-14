@@ -4,12 +4,14 @@ import type { FeatureCollection, LineString, Point, Polygon } from "geojson";
 
 import { useProjectStore } from "../editor/store";
 import { closestInsert } from "../geometry/spline";
+import { checkStraightSection } from "../analysis/straightSections";
 import { bearingDeg, haversineM } from "../geometry/geo";
 import {
   buildBankingTicks,
   buildGradeChevrons,
   buildGradeLabels,
   buildKerbs,
+  buildStraightSections,
   buildLowEdge,
   buildRunoffs,
   buildStructures,
@@ -65,6 +67,7 @@ const GRADE_LABEL_SOURCE = "grade-labels";
 const BANK_TICK_SOURCE = "banking-ticks";
 const BANK_LOW_SOURCE = "banking-low-edge";
 const KERB_SOURCE = "kerbs";
+const STRAIGHT_SOURCE = "straight-sections";
 const KERB_DRAFT_SOURCE = "section-draft";
 const RUNOFF_SOURCE = "runoffs";
 const STRUCTURE_SOURCE = "structures";
@@ -214,7 +217,7 @@ function sideOfStation(
   return dot >= 0 ? "right" : "left";
 }
 
-type SectionTool = "kerb" | "runoff" | "structure";
+type SectionTool = "kerb" | "runoff" | "structure" | "straight";
 
 interface SectionDraft {
   tool: SectionTool;
@@ -235,6 +238,8 @@ export function MapView() {
   const startS = useProjectStore((s) => s.startS);
   const finishS = useProjectStore((s) => s.finishS);
   const kerbs = useProjectStore((s) => s.kerbs);
+  const straightSections = useProjectStore((s) => s.straightSections);
+  const selectedStraightId = useProjectStore((s) => s.selectedStraightId);
   const runoffs = useProjectStore((s) => s.runoffs);
   const structures = useProjectStore((s) => s.structures);
   const barriers = useProjectStore((s) => s.barriers);
@@ -290,6 +295,7 @@ export function MapView() {
       bankingTicks: buildBankingTicks(stations, closed),
       lowEdge: buildLowEdge(stations, closed),
       kerbs: buildKerbs(stations, kerbs, closed),
+      straight: buildStraightSections(stations, straightSections, closed),
       runoffs: buildRunoffs(stations, runoffs, closed),
       structures: buildStructures(stations, structures, closed),
       barriers: buildBarriers(barriers),
@@ -310,6 +316,7 @@ export function MapView() {
     points,
     selectedSegment,
     kerbs,
+    straightSections,
     runoffs,
     structures,
     barriers,
@@ -387,6 +394,7 @@ export function MapView() {
       map.addSource(BANK_TICK_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(BANK_LOW_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(KERB_SOURCE, { type: "geojson", data: emptyCollection() });
+      map.addSource(STRAIGHT_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(KERB_DRAFT_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(RUNOFF_SOURCE, { type: "geojson", data: emptyCollection() });
       map.addSource(STRUCTURE_SOURCE, { type: "geojson", data: emptyCollection() });
@@ -526,6 +534,29 @@ export function MapView() {
           "line-color": "#facc15",
           "line-width": 2,
           "line-dasharray": [1.6, 1.2],
+          "line-opacity": 0.95,
+        },
+      });
+      map.addLayer({
+        id: "straight-line",
+        type: "line",
+        source: STRAIGHT_SOURCE,
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#22d3ee",
+          "line-width": 9,
+          "line-opacity": 0.5,
+        },
+      });
+      map.addLayer({
+        id: "straight-selected",
+        type: "line",
+        source: STRAIGHT_SOURCE,
+        filter: ["==", ["get", "id"], ""],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#a5f3fc",
+          "line-width": 3,
           "line-opacity": 0.95,
         },
       });
@@ -1106,7 +1137,13 @@ export function MapView() {
     };
 
     const sectionLabel = (kind: SectionTool): string =>
-      kind === "kerb" ? "поребрика" : kind === "runoff" ? "зоны вылета" : "сооружения";
+      kind === "kerb"
+        ? "поребрика"
+        : kind === "runoff"
+          ? "зоны вылета"
+          : kind === "straight"
+            ? "SM-участка"
+            : "сооружения";
 
     map.on("click", (e) => {
       if (suppressClickRef.current) {
@@ -1284,7 +1321,8 @@ export function MapView() {
       if (
         state.tool === "kerb" ||
         state.tool === "runoff" ||
-        state.tool === "structure"
+        state.tool === "structure" ||
+        state.tool === "straight"
       ) {
         const stations = analysisRef.current.profile.stations;
         const count =
@@ -1345,6 +1383,47 @@ export function MapView() {
           useUiStore
             .getState()
             .showNotice(`Зона вылета: ${Math.round(range.startS)}–${Math.round(range.endS)} м`);
+        } else if (state.tool === "straight") {
+          const thresholdM = state.car.straightMode?.radiusM ?? 250;
+          const check = checkStraightSection(
+            stations,
+            analysisRef.current.lineCurvature,
+            { startS: range.startS, endS: range.endS },
+            state.closed,
+            thresholdM,
+          );
+          if (!check.ok) {
+            useUiStore
+              .getState()
+              .showNotice(
+                `SM сюда нельзя: в участке поворот (мин. радиус ${Math.round(
+                  check.minRadiusM,
+                )} м на ${Math.round(check.minRadiusS)} м, порог ${Math.round(
+                  thresholdM,
+                )} м). Выдели только прямую.`,
+              );
+            clearSectionDraft();
+            return;
+          }
+          if (!state.car.straightMode) {
+            state.updateCar({
+              straightMode: {
+                drag: 0.9,
+                radiusM: 250,
+                lookaheadM: 150,
+                transitionM: 30,
+              },
+            });
+          }
+          state.addStraightSection({
+            startS: range.startS,
+            endS: range.endS,
+          });
+          useUiStore
+            .getState()
+            .showNotice(
+              `SM-участок: ${Math.round(range.startS)}–${Math.round(range.endS)} м`,
+            );
         } else {
           state.addStructure({
             kind: ui.structureKind,
@@ -1399,6 +1478,20 @@ export function MapView() {
       if (state.tool === "select") {
         const pointHits = map.queryRenderedFeatures(e.point, { layers: ["track-points"] });
         if (pointHits.length) return;
+        const straightHits = map.queryRenderedFeatures(e.point, {
+          layers: ["straight-line"],
+        });
+        if (straightHits.length) {
+          state.selectStraight(String(straightHits[0].properties?.id ?? ""));
+          state.selectPoint(null);
+          state.selectKerb(null);
+          state.selectRunoff(null);
+          state.selectStructure(null);
+          state.selectBarrier(null);
+          state.selectTracksideObject(null);
+          state.selectCorner(null);
+          return;
+        }
         const kerbHits = map.queryRenderedFeatures(e.point, { layers: ["kerbs-fill"] });
         if (kerbHits.length) {
           state.selectKerb(String(kerbHits[0].properties?.id ?? ""));
@@ -1606,7 +1699,10 @@ export function MapView() {
       if (
         draft &&
         draft.tool === state.tool &&
-        (state.tool === "kerb" || state.tool === "runoff" || state.tool === "structure")
+        (state.tool === "kerb" ||
+          state.tool === "runoff" ||
+          state.tool === "structure" ||
+          state.tool === "straight")
       ) {
         const stations = analysisRef.current.profile.stations;
         const count =
@@ -1651,6 +1747,13 @@ export function MapView() {
                 : {}),
             };
             preview = buildRunoffs(stations, [temp], state.closed);
+          } else if (state.tool === "straight") {
+            const temp = {
+              id: "draft",
+              startS,
+              endS,
+            };
+            preview = buildStraightSections(stations, [temp], state.closed);
           } else {
             const temp: TrackStructure = {
               id: "draft",
@@ -1735,6 +1838,9 @@ export function MapView() {
       sources.timingMarkers,
     );
     (map.getSource(KERB_SOURCE) as GeoJSONSource | undefined)?.setData(sources.kerbs);
+    (map.getSource(STRAIGHT_SOURCE) as GeoJSONSource | undefined)?.setData(
+      sources.straight,
+    );
     (map.getSource(RUNOFF_SOURCE) as GeoJSONSource | undefined)?.setData(
       sources.runoffs,
     );
@@ -1841,7 +1947,12 @@ export function MapView() {
         emptyCollection(),
       );
     }
-    if (tool !== "kerb" && tool !== "runoff" && tool !== "structure") {
+    if (
+      tool !== "kerb" &&
+      tool !== "runoff" &&
+      tool !== "structure" &&
+      tool !== "straight"
+    ) {
       sectionDraftRef.current = null;
       (map.getSource(KERB_DRAFT_SOURCE) as GeoJSONSource | undefined)?.setData(
         emptyCollection(),
@@ -1859,6 +1970,17 @@ export function MapView() {
       selectedKerbId ?? "___none___",
     ]);
   }, [ready, selectedKerbId]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const map = mapRef.current;
+    if (!map) return;
+    map.setFilter("straight-selected", [
+      "==",
+      ["get", "id"],
+      selectedStraightId ?? "___none___",
+    ]);
+  }, [ready, selectedStraightId]);
 
   useEffect(() => {
     if (!ready) return;
