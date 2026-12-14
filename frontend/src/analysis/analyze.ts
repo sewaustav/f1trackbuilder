@@ -306,13 +306,20 @@ export function lateralGripAtSpeed(
   car: CarParams,
   bankingDeg = 0,
   gradePct = 0,
+  surfaceGripFactor = 1,
 ): number {
   const slope = Number.isFinite(gradePct) ? gradePct / 100 : 0;
   const gNormal = G / Math.sqrt(1 + slope * slope);
   const normal = gNormal + downforceAccel(speed, car);
   const loadFactor = Math.max(1e-6, normal / gNormal);
   const mu =
-    Math.max(0, num(car.mu, DEFAULT_CAR.mu)) *
+    Math.max(
+      0,
+      num(car.mu, DEFAULT_CAR.mu) *
+        (Number.isFinite(surfaceGripFactor) && surfaceGripFactor > 0
+          ? surfaceGripFactor
+          : 1),
+    ) *
     Math.pow(loadFactor, -TYRE_LOAD_SENSITIVITY);
 
   return bankedLateralAccel(mu * normal, gNormal, mu, bankingDeg);
@@ -389,6 +396,7 @@ export function cornerSpeed(
   bankingDeg: number,
   car: CarParams,
   gradePct = 0,
+  surfaceGripFactor = 1,
 ): number {
   const radius = Math.max(4, 1 / Math.max(1e-7, Math.abs(curvature)));
   const vmax = Math.max(5, num(car.vmaxKph, DEFAULT_CAR.vmaxKph) / 3.6);
@@ -396,7 +404,10 @@ export function cornerSpeed(
   const demand = (speed: number) =>
     (speed * speed) / radius;
 
-  if (demand(vmax) <= lateralGripAtSpeed(vmax, car, bank, gradePct)) {
+  if (
+    demand(vmax) <=
+    lateralGripAtSpeed(vmax, car, bank, gradePct, surfaceGripFactor)
+  ) {
     return vmax;
   }
 
@@ -404,7 +415,10 @@ export function cornerSpeed(
   let high = vmax;
   for (let i = 0; i < 32; i++) {
     const mid = (low + high) * 0.5;
-    if (demand(mid) <= lateralGripAtSpeed(mid, car, bank, gradePct)) {
+    if (
+      demand(mid) <=
+      lateralGripAtSpeed(mid, car, bank, gradePct, surfaceGripFactor)
+    ) {
       low = mid;
     } else {
       high = mid;
@@ -435,6 +449,7 @@ function computeSpeeds(
       car,
       bankingForTurn(station.bankingDeg, curvature[index]),
       station.gradePct,
+      station.surfaceGripFactor,
     );
     return tractionCircleFactor(
       speed * speed * Math.abs(curvature[index]),
@@ -456,6 +471,7 @@ function computeSpeeds(
       stations[i].bankingDeg,
       car,
       stations[i].gradePct,
+      stations[i].surfaceGripFactor,
     );
   }
 
@@ -580,6 +596,7 @@ function computeTelemetry(
       car,
       bankingForTurn(stations[i].bankingDeg, curvature[i] ?? 0),
       stations[i].gradePct,
+      stations[i].surfaceGripFactor,
     );
     const gripFactor = tractionCircleFactor(
       avg * avg * Math.abs(curvature[i] ?? 0),

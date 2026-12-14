@@ -152,6 +152,48 @@ export type KerbType =
 
 export type KerbSide = "left" | "right" | "both";
 
+/**
+ * Track surface kinds. A track can mix surfaces per control point or per
+ * segment; the balanced `asphalt` (grip factor 1.0) is the default and
+ * reproduces the pre-surface behaviour exactly.
+ */
+export type SurfaceType = "asphalt" | "asphalt_grippy" | "asphalt_worn";
+
+export interface SurfaceSpec {
+  label: string;
+  /** Multiplies the tyre friction coefficient (mu) on this surface. */
+  gripFactor: number;
+  description: string;
+}
+
+export const SURFACE_TYPES: { value: SurfaceType; label: string }[] = [
+  { value: "asphalt", label: "Асфальт сбалансированный" },
+  { value: "asphalt_grippy", label: "Асфальт цепкий" },
+  { value: "asphalt_worn", label: "Асфальт стёртый" },
+];
+
+export const SURFACE_SPECS: Record<SurfaceType, SurfaceSpec> = {
+  asphalt: {
+    label: "Асфальт сбалансированный",
+    gripFactor: 1.0,
+    description: "Обычное покрытие с расчётным сцеплением.",
+  },
+  asphalt_grippy: {
+    label: "Асфальт цепкий",
+    gripFactor: 1.08,
+    description: "Свежий абразивный асфальт: сцепление выше базового.",
+  },
+  asphalt_worn: {
+    label: "Асфальт стёртый",
+    gripFactor: 0.92,
+    description: "Изношенное покрытие с меньшим сцеплением.",
+  },
+};
+
+export function surfaceGripFactor(surface?: SurfaceType): number {
+  return surface ? SURFACE_SPECS[surface].gripFactor : 1.0;
+}
+
 export interface KerbSection {
   id: string;
   type: KerbType;
@@ -428,6 +470,7 @@ export interface TrackPoint {
   eleManual: number | null;
   bankingDeg: number;
   widthM: number;
+  surface?: SurfaceType;
   locked: boolean;
 }
 
@@ -439,7 +482,7 @@ export interface TrackSegment {
   fromId: string;
   toId: string;
   widthM?: number;
-  surface?: "asphalt";
+  surface?: SurfaceType;
   eleOverride?: number | null;
   bankingOverrideDeg?: number | null;
 }

@@ -109,6 +109,16 @@ describe("project Zod schemas", () => {
     expect(
       parseSegmentInput({ fromId: "a", toId: "b", surface: "gravel" }),
     ).toEqual({ fromId: "a", toId: "b" });
+    expect(
+      parseSegmentInput({ fromId: "a", toId: "b", surface: "asphalt_grippy" }),
+    ).toEqual({ fromId: "a", toId: "b", surface: "asphalt_grippy" });
+    expect(
+      pointSchema.parse({
+        lat: 47.5,
+        lon: 19.04,
+        surface: "asphalt_worn",
+      }).surface,
+    ).toBe("asphalt_worn");
     expect(parseSegmentInput({ fromId: 1, toId: "b" })).toBeNull();
   });
 

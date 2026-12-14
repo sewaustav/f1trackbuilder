@@ -23,11 +23,13 @@ import {
   RUNOFF_SPECS,
   RUNOFF_TYPES,
   STRUCTURE_KINDS,
+  SURFACE_TYPES,
   type ElevationMode,
   type KerbSide,
   type KerbType,
   type PointType,
   type RunOffType,
+  type SurfaceType,
   type TrackStructureKind,
 } from "../model/types";
 import { formatLength } from "../utils/format";
@@ -229,6 +231,27 @@ export function PropertiesPanel() {
             />
 
             <label className="field">
+              <span className="field-label">Покрытие точки</span>
+              <select
+                value={point.surface ?? ""}
+                onChange={(e) =>
+                  updatePoint(point.id, {
+                    surface: (e.target.value || undefined) as
+                      | SurfaceType
+                      | undefined,
+                  })
+                }
+              >
+                <option value="">Асфальт (по умолчанию)</option>
+                {SURFACE_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field">
               <span className="field-label">Высота</span>
               <select
                 value={point.eleMode}
@@ -344,6 +367,26 @@ export function PropertiesPanel() {
                 })
               }
             />
+            <label className="field">
+              <span className="field-label">Покрытие участка</span>
+              <select
+                value={activeSegment?.surface ?? ""}
+                onChange={(e) =>
+                  updateSegment(selectedSegment.fromId, selectedSegment.toId, {
+                    surface: (e.target.value || undefined) as
+                      | SurfaceType
+                      | undefined,
+                  })
+                }
+              >
+                <option value="">По точкам</option>
+                {SURFACE_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <NumberField
               label="Бэнкинг участка"
               value={activeSegment?.bankingOverrideDeg ?? null}

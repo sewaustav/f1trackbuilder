@@ -137,6 +137,13 @@ describe("lateralGripAtSpeed", () => {
     expect(lateralGripAtSpeed(0, noAero, 0, 20)).toBeLessThan(flat);
     expect(lateralGripAtSpeed(0, noAero, 0, -20)).toBeLessThan(flat);
   });
+
+  it("scales grip by the surface factor", () => {
+    const flat = lateralGripAtSpeed(50, DEFAULT_CAR);
+    expect(lateralGripAtSpeed(50, DEFAULT_CAR, 0, 0, 1.08)).toBeGreaterThan(flat);
+    expect(lateralGripAtSpeed(50, DEFAULT_CAR, 0, 0, 0.92)).toBeLessThan(flat);
+    expect(lateralGripAtSpeed(50, DEFAULT_CAR, 0, 0, 1)).toBeCloseTo(flat, 9);
+  });
 });
 
 describe("tractionCircleFactor", () => {

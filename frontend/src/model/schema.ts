@@ -118,6 +118,10 @@ export const pointSchema = z.object({
     .finite()
     .catch(12)
     .transform((value) => clamp(Math.max(0, value), 1, 60)),
+  surface: z
+    .enum(["asphalt", "asphalt_grippy", "asphalt_worn"])
+    .optional()
+    .catch(undefined),
   locked: z.boolean().catch(false),
 });
 
@@ -412,7 +416,10 @@ export const segmentInputSchema = z.object({
   fromId: z.string(),
   toId: z.string(),
   widthM: z.number().finite().optional().catch(undefined),
-  surface: z.literal("asphalt").optional().catch(undefined),
+  surface: z
+    .enum(["asphalt", "asphalt_grippy", "asphalt_worn"])
+    .optional()
+    .catch(undefined),
   eleOverride: z.number().finite().optional().catch(undefined),
   bankingOverrideDeg: z.number().finite().optional().catch(undefined),
 });
@@ -421,7 +428,7 @@ export const segmentSchema = z.object({
   fromId: z.string(),
   toId: z.string(),
   widthM: z.number().optional(),
-  surface: z.literal("asphalt").optional(),
+  surface: z.enum(["asphalt", "asphalt_grippy", "asphalt_worn"]).optional(),
   eleOverride: z.number().nullable().optional(),
   bankingOverrideDeg: z.number().nullable().optional(),
 });
