@@ -28,3 +28,6 @@ vendor/
 
 # Logs
 *.log
+
+# Exported track data (local exports, not source)
+*.geojson
