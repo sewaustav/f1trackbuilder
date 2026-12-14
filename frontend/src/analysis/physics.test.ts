@@ -12,6 +12,7 @@ import {
   lateralGripAtSpeed,
   MAX_BRAKE_DECEL,
   powerAccel,
+  powerAtSpeedKph,
   tractionCircleFactor,
 } from "./analyze";
 import { DEFAULT_CAR, F1_2026_PRESET, type CarParams } from "../model/types";
@@ -136,6 +137,13 @@ describe("lateralGripAtSpeed", () => {
     expect(lateralGripAtSpeed(0, noAero, 0, 20)).toBeLessThan(flat);
     expect(lateralGripAtSpeed(0, noAero, 0, -20)).toBeLessThan(flat);
   });
+
+  it("scales grip by the surface factor", () => {
+    const flat = lateralGripAtSpeed(50, DEFAULT_CAR);
+    expect(lateralGripAtSpeed(50, DEFAULT_CAR, 0, 0, 1.08)).toBeGreaterThan(flat);
+    expect(lateralGripAtSpeed(50, DEFAULT_CAR, 0, 0, 0.92)).toBeLessThan(flat);
+    expect(lateralGripAtSpeed(50, DEFAULT_CAR, 0, 0, 1)).toBeCloseTo(flat, 9);
+  });
 });
 
 describe("tractionCircleFactor", () => {
@@ -168,6 +176,42 @@ describe("powerAccel", () => {
     expect(powerAccel(0.2, DEFAULT_CAR)).toBe(Infinity);
     expect(powerAccel(50, car({ powerKw: 0 }))).toBe(0);
     expect(powerAccel(50, car({ powerKw: -10 }))).toBe(0);
+  });
+
+  it("keeps constant power for an empty curve", () => {
+    expect(powerAtSpeedKph(320, car({ powerCurve: [] }))).toBe(750);
+    expect(powerAtSpeedKph(320, car({ powerCurve: undefined }))).toBe(750);
+    expect(powerAccel(320 / 3.6, car({ powerCurve: [] }))).toBeCloseTo(
+      powerAccel(320 / 3.6, DEFAULT_CAR),
+      9,
+    );
+  });
+
+  it("interpolates a speed power curve piecewise-linearly", () => {
+    // Variant B curve: 750 kW up to 290 km/h, then down to 400 kW at 345+.
+    const curveCar = car({
+      powerCurve: [
+        { speedKph: 0, powerKw: 750 },
+        { speedKph: 290, powerKw: 750 },
+        { speedKph: 340, powerKw: 500 },
+        { speedKph: 345, powerKw: 400 },
+      ],
+    });
+    expect(powerAtSpeedKph(200, curveCar)).toBe(750);
+    expect(powerAtSpeedKph(290, curveCar)).toBe(750);
+    expect(powerAtSpeedKph(315, curveCar)).toBeCloseTo(625, 9);
+    expect(powerAtSpeedKph(340, curveCar)).toBeCloseTo(500, 9);
+    expect(powerAtSpeedKph(342.5, curveCar)).toBeCloseTo(450, 9);
+    expect(powerAtSpeedKph(400, curveCar)).toBe(400);
+    // Unsorted points behave the same.
+    const shuffled = car({
+      powerCurve: [...(curveCar.powerCurve ?? [])].reverse(),
+    });
+    expect(powerAtSpeedKph(315, shuffled)).toBeCloseTo(625, 9);
+    // Less power at high speed means less acceleration there.
+    expect(powerAccel(320 / 3.6, curveCar)).toBeLessThan(
+      powerAccel(320 / 3.6, DEFAULT_CAR),
+    );
   });
 });
 

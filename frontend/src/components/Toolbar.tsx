@@ -36,6 +36,7 @@ const SURFACE_TOOLS: ToolDef[] = [
   { id: "kerb", icon: "▰", label: "Поребрик", hotkey: "K" },
   { id: "runoff", icon: "▱", label: "Вылет", hotkey: "O" },
   { id: "structure", icon: "⌒", label: "Мост", hotkey: "T" },
+  { id: "straight", icon: "▮", label: "SM-участок", hotkey: "X" },
 ];
 
 const PIT_TOOLS: ToolDef[] = [
@@ -51,7 +52,12 @@ function isToolDisabled(
 ): boolean {
   if (tool === "close" || tool === "draw") return closed;
   if (tool === "start" || tool === "finish") return !closed;
-  if (tool === "kerb" || tool === "runoff" || tool === "structure") {
+  if (
+    tool === "kerb" ||
+    tool === "runoff" ||
+    tool === "structure" ||
+    tool === "straight"
+  ) {
     return pointsCount < 2;
   }
   if (tool === "pit") return pointsCount < 2;

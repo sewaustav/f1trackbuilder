@@ -16,6 +16,7 @@ import {
   type PointType,
   type RacingLineSettings,
   type RunOffSection,
+  type StraightSection,
   type SegmentSelection,
   type TerrainSample,
   type TerrainStatus,
@@ -38,6 +39,7 @@ interface Snapshot {
   startS: number | null;
   finishS: number | null;
   kerbs: KerbSection[];
+  straightSections: StraightSection[];
   runoffs: RunOffSection[];
   structures: TrackStructure[];
   segments: TrackSegment[];
@@ -55,6 +57,7 @@ interface ProjectStore {
   startS: number | null;
   finishS: number | null;
   kerbs: KerbSection[];
+  straightSections: StraightSection[];
   runoffs: RunOffSection[];
   structures: TrackStructure[];
   segments: TrackSegment[];
@@ -64,6 +67,7 @@ interface ProjectStore {
   pitLane: PitLane;
   lineSettings: RacingLineSettings;
   selectedKerbId: string | null;
+  selectedStraightId: string | null;
   selectedRunoffId: string | null;
   selectedStructureId: string | null;
   selectedSegment: SegmentSelection | null;
@@ -108,6 +112,10 @@ interface ProjectStore {
   updateKerb: (id: string, patch: Partial<Omit<KerbSection, "id">>) => void;
   deleteKerb: (id: string) => void;
   selectKerb: (id: string | null) => void;
+  addStraightSection: (section: Omit<StraightSection, "id">) => string;
+  updateStraightSection: (id: string, patch: Partial<Omit<StraightSection, "id">>) => void;
+  deleteStraightSection: (id: string) => void;
+  selectStraight: (id: string | null) => void;
   addRunoff: (runoff: Omit<RunOffSection, "id">) => string;
   updateRunoff: (id: string, patch: Partial<Omit<RunOffSection, "id">>) => void;
   setRunoffSide: (
@@ -200,6 +208,7 @@ function snapshot(
     | "startS"
     | "finishS"
     | "kerbs"
+    | "straightSections"
     | "runoffs"
     | "structures"
     | "segments"
@@ -215,6 +224,7 @@ function snapshot(
     finishS: state.finishS,
     points: state.points.map((p) => ({ ...p })),
     kerbs: state.kerbs.map((k) => ({ ...k })),
+    straightSections: state.straightSections.map((s) => ({ ...s })),
     runoffs: state.runoffs.map((r) => ({ ...r })),
     structures: state.structures.map((s) => ({ ...s })),
     segments: state.segments.map((s) => ({ ...s })),
@@ -239,6 +249,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   startS: null,
   finishS: null,
   kerbs: [],
+  straightSections: [],
   runoffs: [],
   structures: [],
   segments: [],
@@ -248,6 +259,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   pitLane: clonePitLane(DEFAULT_PIT_LANE),
   lineSettings: { ...DEFAULT_LINE_SETTINGS },
   selectedKerbId: null,
+  selectedStraightId: null,
   selectedRunoffId: null,
   selectedStructureId: null,
   selectedSegment: null,
@@ -395,6 +407,43 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
 
   selectKerb: (selectedKerbId) => set({ selectedKerbId, selectedSegment: null }),
 
+  addStraightSection: (section) => {
+    const state = get();
+    const created: StraightSection = { ...section, id: crypto.randomUUID() };
+    set(
+      withHistory(state, {
+        straightSections: [...state.straightSections, created],
+        selectedStraightId: created.id,
+      }) as Partial<ProjectStore>,
+    );
+    return created.id;
+  },
+
+  updateStraightSection: (id, patch) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        straightSections: state.straightSections.map((s) =>
+          s.id === id ? { ...s, ...patch } : s,
+        ),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  deleteStraightSection: (id) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        straightSections: state.straightSections.filter((s) => s.id !== id),
+        selectedStraightId:
+          state.selectedStraightId === id ? null : state.selectedStraightId,
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  selectStraight: (selectedStraightId) =>
+    set({ selectedStraightId, selectedSegment: null }),
+
   addRunoff: (runoff) => {
     const state = get();
     const section: RunOffSection = { ...runoff, id: crypto.randomUUID() };
@@ -485,6 +534,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       selectedSegment,
       selectedPointId: null,
       selectedKerbId: null,
+      selectedStraightId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
       selectedBarrierId: null,
@@ -832,6 +882,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       startS: prev.startS,
       finishS: prev.finishS,
       kerbs: prev.kerbs,
+      straightSections: prev.straightSections,
       runoffs: prev.runoffs,
       structures: prev.structures,
       segments: prev.segments,
@@ -840,6 +891,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       corners: prev.corners,
       pitLane: clonePitLane(prev.pitLane),
       selectedKerbId: null,
+      selectedStraightId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
       selectedSegment: null,
@@ -862,6 +914,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       startS: next.startS,
       finishS: next.finishS,
       kerbs: next.kerbs,
+      straightSections: next.straightSections,
       runoffs: next.runoffs,
       structures: next.structures,
       segments: next.segments,
@@ -870,6 +923,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       corners: next.corners,
       pitLane: clonePitLane(next.pitLane),
       selectedKerbId: null,
+      selectedStraightId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
       selectedSegment: null,
@@ -889,6 +943,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       startS: null,
       finishS: null,
       kerbs: [],
+  straightSections: [],
       runoffs: [],
       structures: [],
       segments: [],
@@ -898,6 +953,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       pitLane: clonePitLane(DEFAULT_PIT_LANE),
       lineSettings: { ...DEFAULT_LINE_SETTINGS },
       selectedKerbId: null,
+      selectedStraightId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
       selectedSegment: null,
@@ -941,6 +997,9 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       startS: project.closed ? (project.startS ?? null) : null,
       finishS: project.closed ? (project.finishS ?? null) : null,
       kerbs: (project.kerbs ?? []).map((kerb) => ({ ...kerb })),
+      straightSections: (project.straightSections ?? []).map((section) => ({
+        ...section,
+      })),
       runoffs: (project.runoffs ?? []).map((runoff) => ({ ...runoff })),
       structures: (project.structures ?? []).map((structure) => ({
         ...structure,
@@ -953,6 +1012,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       lineSettings: { ...DEFAULT_LINE_SETTINGS, ...project.lineSettings },
       car: { ...DEFAULT_CAR, ...project.car },
       selectedKerbId: null,
+      selectedStraightId: null,
       selectedRunoffId: null,
       selectedStructureId: null,
       selectedSegment: null,
@@ -982,6 +1042,7 @@ export function selectTrackProject(state: ProjectStore): TrackProject {
     startS: state.startS,
     finishS: state.finishS,
     kerbs: state.kerbs,
+    straightSections: state.straightSections,
     runoffs: state.runoffs,
     structures: state.structures,
     segments: state.segments,

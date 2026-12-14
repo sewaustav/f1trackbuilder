@@ -23,6 +23,7 @@ import {
   type LatLon,
   type RunOffSection,
   type RunOffType,
+  type StraightSection,
   type TrackStructure,
   type TrackStructureKind,
   type TracksideObject,
@@ -612,6 +613,52 @@ export function buildKerbs(
         geometry: { type: "Polygon", coordinates: [ring] },
       });
     }
+  }
+  return { type: "FeatureCollection", features };
+}
+
+export interface StraightShapeProperties {
+  id: string;
+  startS: number;
+  endS: number;
+}
+
+/** SM straight sections as centerline bands (split at the finish wrap). */
+export function buildStraightSections(
+  stations: ShapeStation[],
+  sections: StraightSection[],
+  closed: boolean,
+): FeatureCollection<LineString, StraightShapeProperties> {
+  const features: Feature<LineString, StraightShapeProperties>[] = [];
+  if (stations.length < 2 || sections.length === 0) {
+    return { type: "FeatureCollection", features };
+  }
+  for (const section of sections) {
+    const ordered = orderedSectionStations(stations, section, closed);
+    if (ordered.length < 2) continue;
+    let run: [number, number][] = [];
+    const flush = () => {
+      if (run.length >= 2) {
+        features.push({
+          type: "Feature",
+          properties: {
+            id: section.id,
+            startS: section.startS,
+            endS: section.endS,
+          },
+          geometry: { type: "LineString", coordinates: [...run] },
+        });
+      }
+      run = [];
+    };
+    let prevS = Number.NaN;
+    for (const st of ordered) {
+      // A backward s jump marks the finish-line wrap: start a new run.
+      if (run.length > 0 && st.s < prevS) flush();
+      run.push([st.lon, st.lat]);
+      prevS = st.s;
+    }
+    flush();
   }
   return { type: "FeatureCollection", features };
 }

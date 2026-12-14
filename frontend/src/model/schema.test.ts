@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeTrackProject } from "../export/import";
 import {
   barrierSchema,
+  carSchema,
   parseSegmentInput,
   pointSchema,
   runoffSectionSchema,
@@ -109,6 +110,16 @@ describe("project Zod schemas", () => {
     expect(
       parseSegmentInput({ fromId: "a", toId: "b", surface: "gravel" }),
     ).toEqual({ fromId: "a", toId: "b" });
+    expect(
+      parseSegmentInput({ fromId: "a", toId: "b", surface: "asphalt_grippy" }),
+    ).toEqual({ fromId: "a", toId: "b", surface: "asphalt_grippy" });
+    expect(
+      pointSchema.parse({
+        lat: 47.5,
+        lon: 19.04,
+        surface: "asphalt_worn",
+      }).surface,
+    ).toBe("asphalt_worn");
     expect(parseSegmentInput({ fromId: 1, toId: "b" })).toBeNull();
   });
 
@@ -150,6 +161,45 @@ describe("project Zod schemas", () => {
     expect(
       trackProjectSchema.safeParse({ ...normalized, units: "imperial" }).success,
     ).toBe(false);
+  });
+
+  it("keeps an optional car power curve and defaults its absence", () => {
+    const withCurve = normalizeTrackProject({
+      name: "Curve",
+      closed: false,
+      points,
+      car: {
+        powerCurve: [
+          { speedKph: 290, powerKw: 750 },
+          { speedKph: 340, powerKw: 500 },
+        ],
+      },
+    });
+    expect(withCurve.car.powerCurve).toEqual([
+      { speedKph: 290, powerKw: 750 },
+      { speedKph: 340, powerKw: 500 },
+    ]);
+
+    const withoutCurve = normalizeTrackProject({
+      name: "Flat",
+      closed: false,
+      points,
+    });
+    expect(withoutCurve.car.powerCurve).toBeUndefined();
+  });
+
+  it("parses straight mode with defaults and clamps ranges", () => {
+    const parsed = carSchema.parse({
+      straightMode: { drag: 0.75 },
+    });
+    expect(parsed.straightMode).toEqual({
+      drag: 0.75,
+    });
+    expect(
+      carSchema.parse({ straightMode: { drag: 0.75, radiusM: 9000 } })
+        .straightMode?.radiusM,
+    ).toBe(2000);
+    expect(carSchema.parse({}).straightMode).toBeUndefined();
   });
 
   it("defaults non-array sections instead of rejecting the project", () => {

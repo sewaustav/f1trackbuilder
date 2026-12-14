@@ -1,10 +1,11 @@
 import { bearingDeg, haversineM } from "../geometry/geo";
 import { CATMULL_SAMPLES, sampleTrack } from "../geometry/spline";
-import type {
-  TerrainSample,
-  TrackPoint,
-  TrackSegment,
-  TrackStructure,
+import {
+  surfaceGripFactor,
+  type TerrainSample,
+  type TrackPoint,
+  type TrackSegment,
+  type TrackStructure,
 } from "../model/types";
 import { structureDeltaAt } from "./structures";
 
@@ -24,6 +25,8 @@ export interface ProfileStation {
   gradePct: number;
   bankingDeg: number;
   widthM: number;
+  /** surface grip multiplier at this station (1 = balanced asphalt) */
+  surfaceGripFactor: number;
   /** signed curvature, 1/m; positive = right turn */
   curvature: number;
   radiusM: number;
@@ -264,6 +267,16 @@ export function buildProfile(
     segments,
     (segment) => segment.widthM,
   );
+  const surfaceSeries = withSegmentOverrides(
+    points,
+    controlS,
+    points.map((p) => surfaceGripFactor(p.surface)),
+    length,
+    closed,
+    segments,
+    (segment) =>
+      segment.surface ? surfaceGripFactor(segment.surface) : undefined,
+  );
 
   const controlAt = new Map<number, number>();
   points.forEach((_, i) => {
@@ -275,6 +288,7 @@ export function buildProfile(
   const stationTerrain: number[] = new Array(n);
   const stationBanking: number[] = new Array(n);
   const stationWidth: number[] = new Array(n);
+  const stationSurfaceGrip: number[] = new Array(n);
   for (let i = 0; i < n; i++) {
     const base = terrainElevationAt(s[i], terrain);
     stationTerrain[i] = base;
@@ -299,6 +313,13 @@ export function buildProfile(
       s[i],
       widthSeries.distances,
       widthSeries.values,
+      closed,
+      length,
+    );
+    stationSurfaceGrip[i] = interpolateControl(
+      s[i],
+      surfaceSeries.distances,
+      surfaceSeries.values,
       closed,
       length,
     );
@@ -372,6 +393,7 @@ export function buildProfile(
       gradePct,
       bankingDeg: stationBanking[i],
       widthM: stationWidth[i],
+      surfaceGripFactor: stationSurfaceGrip[i],
       curvature,
       radiusM: Math.min(radiusM, 1e7),
       controlIndex: controlAt.get(i) ?? null,

@@ -256,6 +256,9 @@ export function normalizeTrackProject(
     startS: startS === null ? null : Math.max(0, startS),
     finishS: finishS === null ? null : Math.max(0, finishS),
     kerbs: normalizeKerbs(raw.kerbs),
+    straightSections: Array.isArray(raw.straightSections)
+      ? raw.straightSections
+      : [],
     runoffs: normalizeRunoffs(raw.runoffs),
     structures: normalizeStructures(raw.structures),
     segments: normalizeSegments(raw.segments, points, closed),

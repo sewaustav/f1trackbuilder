@@ -35,6 +35,7 @@ function source(overrides: Partial<AnalysisSource> = {}): AnalysisSource {
     startS: null,
     finishS: null,
     kerbs: [],
+    straightSections: [],
     runoffs: [],
     structures: [],
     segments: [],

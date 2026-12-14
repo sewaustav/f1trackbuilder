@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   absoluteDistanceS,
   analyzeTrack,
+  buildStationCars,
   EMPTY_ANALYSIS,
   lapDistanceS,
 } from "./analyze";
@@ -12,6 +13,7 @@ import {
   type CarParams,
   type TrackPoint,
 } from "../model/types";
+import type { ProfileStation } from "./profile";
 
 function point(id: string, lat: number, lon: number): TrackPoint {
   return {
@@ -163,6 +165,49 @@ describe("analyzeTrack", () => {
     expect(decelStations).toBeGreaterThan(3);
   });
 
+  it("exposes grade and longitudinal force decomposition in telemetry", () => {
+    const uphill = Array.from({ length: 6 }, (_, i) => ({
+      ...point(`u${i}`, 47.57, 19.04 + i * 0.01),
+      eleMode: "manual" as const,
+      eleManual: i * 60,
+    }));
+    const analysis = analyzeTrack(uphill, false, car({ powerKw: 180 }));
+    const n = analysis.speedKph.length;
+
+    expect(analysis.thrustAccelMS2).toHaveLength(n);
+    expect(analysis.dragAccelMS2).toHaveLength(n);
+    expect(analysis.rollingAccelMS2).toHaveLength(n);
+    expect(analysis.gradeAccelMS2).toHaveLength(n);
+    expect(analysis.lapGradePct).toHaveLength(n);
+    expect(analysis.lapThrustAccelMS2).toHaveLength(n);
+    expect(analysis.lapDragAccelMS2).toHaveLength(n);
+    expect(analysis.lapRollingAccelMS2).toHaveLength(n);
+    expect(analysis.lapGradeAccelMS2).toHaveLength(n);
+
+    let uphillStations = 0;
+    for (let i = 0; i < n - 1; i++) {
+      expect(analysis.rollingAccelMS2[i]).toBeCloseTo(-0.25, 6);
+      expect(analysis.dragAccelMS2[i]).toBeLessThanOrEqual(0);
+      expect(analysis.thrustAccelMS2[i]).toBeGreaterThanOrEqual(0);
+      if (analysis.brake[i] > 0) {
+        expect(analysis.thrustAccelMS2[i]).toBe(0);
+      }
+      if (analysis.lapGradePct[i] > 5) {
+        uphillStations++;
+        expect(analysis.gradeAccelMS2[i]).toBeLessThan(-0.3);
+      }
+      if (analysis.brake[i] === 0 && analysis.throttle[i] > 0) {
+        const sum =
+          analysis.thrustAccelMS2[i] +
+          analysis.dragAccelMS2[i] +
+          analysis.rollingAccelMS2[i] +
+          analysis.gradeAccelMS2[i];
+        expect(Math.abs(sum - analysis.longAccelMS2[i])).toBeLessThan(0.75);
+      }
+    }
+    expect(uphillStations).toBeGreaterThan(3);
+  });
+
   it("has no dead zone between the pedals on a downhill straight", () => {
     const downhill = Array.from({ length: 6 }, (_, i) => ({
       ...point(`d${i}`, 47.57, 19.04 + i * 0.01),
@@ -216,6 +261,99 @@ describe("analyzeTrack", () => {
 
     expect(uphill.lapTimeS).toBeGreaterThan(flat.lapTimeS);
     expect(downhill.lapTimeS).toBeLessThan(flat.lapTimeS);
+  });
+
+  it("loses substantial speed on a long climb at full throttle", () => {
+    const makeStraight = (risePerPoint: number) =>
+      Array.from({ length: 6 }, (_, i) => ({
+        ...point(`c${i}`, 47.57, 19.04 + i * 0.01),
+        eleMode: "manual" as const,
+        eleManual: i * risePerPoint,
+      }));
+    const flat = analyzeTrack(makeStraight(0), false, DEFAULT_CAR);
+    const uphill = analyzeTrack(makeStraight(60), false, DEFAULT_CAR);
+    const n = flat.speedKph.length;
+
+    // The uphill gravity term is amplified (UPHILL_GRADE_FACTOR), so a
+    // sustained ~8% climb at full throttle costs well over 15 km/h of
+    // exit speed versus the flat straight.
+    expect(uphill.speedKph[n - 1]).toBeLessThan(flat.speedKph[n - 1] - 15);
+    expect(Math.min(...uphill.gradeAccelMS2.slice(0, n - 1))).toBeLessThan(-1);
+  });
+
+  it("straight mode mask keeps base aero in corners and blends at switches", () => {
+    const stations = Array.from({ length: 41 }, (_, i) => ({
+      s: i * 50,
+    })) as unknown as ProfileStation[];
+    const curvature = stations.map((_, i) =>
+      i === 0 || i === 40 ? 1 / 80 : 0,
+    );
+    const smCar = car({
+      straightMode: {
+        drag: 0.45,
+        radiusM: 120,
+        lookaheadM: 120,
+        transitionM: 25,
+      },
+    });
+    const cars = buildStationCars(stations, curvature, smCar, false, [
+      { id: "s1", startS: 0, endS: 2000 },
+    ]);
+    // Without any straight section SM never activates.
+    const noSections = buildStationCars(stations, curvature, smCar, false, []);
+    expect(noSections[20].drag).toBeCloseTo(DEFAULT_CAR.drag, 6);
+
+    // Mid-straight: full SM aero. Near the corner: base aero.
+    expect(cars[20].drag).toBeCloseTo(0.45, 6);
+    expect(cars[20].downforce).toBeCloseTo(DEFAULT_CAR.downforce, 6);
+    expect(cars[0].drag).toBeCloseTo(DEFAULT_CAR.drag, 6);
+    expect(cars[0].downforce).toBeCloseTo(DEFAULT_CAR.downforce, 6);
+    // At the switch before the far corner: blended values in range.
+    const mid = cars[38];
+    expect(mid.drag).toBeGreaterThan(0.45);
+    expect(mid.drag).toBeLessThan(DEFAULT_CAR.drag);
+  });
+
+  it("straight mode speeds straights without changing corner minima", () => {
+    // Subdivided rectangle: sharp 90-degree corners (base aero trim)
+    // joined by ~750-1100 m straights.
+    const edge = (
+      idPrefix: string,
+      from: [number, number],
+      to: [number, number],
+      steps: number,
+    ) =>
+      Array.from({ length: steps }, (_, i) => {
+        const t = i / steps;
+        return point(
+          `${idPrefix}${i}`,
+          from[0] + (to[0] - from[0]) * t,
+          from[1] + (to[1] - from[1]) * t,
+        );
+      });
+    const track = [
+      ...edge("a", [47.57, 19.04], [47.57, 19.05], 5),
+      ...edge("b", [47.57, 19.05], [47.58, 19.05], 5),
+      ...edge("c", [47.58, 19.05], [47.58, 19.04], 5),
+      ...edge("d", [47.58, 19.04], [47.57, 19.04], 5),
+    ];
+    const smCar = car({
+      straightMode: {
+        drag: 0.3,
+        radiusM: 150,
+        lookaheadM: 120,
+        transitionM: 25,
+      },
+    });
+    const off = analyzeTrack(track, true, DEFAULT_CAR);
+    const on = analyzeTrack(track, true, smCar, {
+      straightSections: [{ id: "all", startS: 0, endS: 1e9 }],
+    });
+
+    expect(on.lapTimeS).toBeLessThan(off.lapTimeS);
+    expect(on.topSpeedKph).toBeGreaterThanOrEqual(off.topSpeedKph);
+    // Corners still run in base aero trim: minima stay put.
+    expect(Math.abs(Math.min(...on.speedKph) - Math.min(...off.speedKph))).toBeLessThan(1);
   });
 
   it("keeps lateral acceleration inside the tyre model cap", () => {

@@ -29,6 +29,7 @@ export function AnalysisEngine() {
   const startS = useProjectStore((state) => state.startS);
   const finishS = useProjectStore((state) => state.finishS);
   const kerbs = useProjectStore((state) => state.kerbs);
+  const straightSections = useProjectStore((state) => state.straightSections);
   const runoffs = useProjectStore((state) => state.runoffs);
   const structures = useProjectStore((state) => state.structures);
   const segments = useProjectStore((state) => state.segments);
@@ -44,6 +45,7 @@ export function AnalysisEngine() {
         startS,
         finishS,
         kerbs,
+        straightSections,
         runoffs,
         structures,
         segments,
@@ -57,6 +59,7 @@ export function AnalysisEngine() {
       startS,
       finishS,
       kerbs,
+      straightSections,
       runoffs,
       structures,
       segments,

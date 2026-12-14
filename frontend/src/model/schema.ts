@@ -118,6 +118,10 @@ export const pointSchema = z.object({
     .finite()
     .catch(12)
     .transform((value) => clamp(Math.max(0, value), 1, 60)),
+  surface: z
+    .enum(["asphalt", "asphalt_grippy", "asphalt_worn"])
+    .optional()
+    .catch(undefined),
   locked: z.boolean().catch(false),
 });
 
@@ -153,6 +157,66 @@ export const carSchema = z
       .finite()
       .catch(DEFAULT_CAR.powerKw)
       .transform((value) => Math.max(0, value)),
+    powerCurve: z
+      .array(
+        z.object({
+          speedKph: z
+            .number()
+            .finite()
+            .catch(0)
+            .transform((value) => clamp(value, 0, 500)),
+          powerKw: z
+            .number()
+            .finite()
+            .catch(DEFAULT_CAR.powerKw)
+            .transform((value) => clamp(value, 0, 2000)),
+        }),
+      )
+      .optional()
+      .catch(undefined),
+    straightMode: z
+      .object({
+        drag: z
+          .number()
+          .finite()
+          .catch(0.9)
+          .transform((value) => clamp(value, 0, 8)),
+        radiusM: z
+          .number()
+          .finite()
+          .nullish()
+          .transform((value) =>
+            value === null || value === undefined
+              ? undefined
+              : clamp(value, 50, 2000),
+          )
+          .catch(undefined)
+          .optional(),
+        lookaheadM: z
+          .number()
+          .finite()
+          .nullish()
+          .transform((value) =>
+            value === null || value === undefined
+              ? undefined
+              : clamp(value, 0, 1000),
+          )
+          .catch(undefined)
+          .optional(),
+        transitionM: z
+          .number()
+          .finite()
+          .nullish()
+          .transform((value) =>
+            value === null || value === undefined
+              ? undefined
+              : clamp(value, 0, 300),
+          )
+          .catch(undefined)
+          .optional(),
+      })
+      .optional()
+      .catch(undefined),
     downforce: z
       .number()
       .finite()
@@ -190,6 +254,20 @@ export const kerbSchema = z.object({
     .enum(enumValues(KERB_TYPES.map((kerb) => kerb.value)))
     .catch("painted"),
   side: sideSchema,
+  startS: z
+    .number()
+    .finite()
+    .catch(0)
+    .transform((value) => Math.max(0, value)),
+  endS: z
+    .number()
+    .finite()
+    .catch(0)
+    .transform((value) => Math.max(0, value)),
+});
+
+export const straightSectionSchema = z.object({
+  id: z.string().optional().catch(undefined).transform(idOrNew),
   startS: z
     .number()
     .finite()
@@ -395,7 +473,10 @@ export const segmentInputSchema = z.object({
   fromId: z.string(),
   toId: z.string(),
   widthM: z.number().finite().optional().catch(undefined),
-  surface: z.literal("asphalt").optional().catch(undefined),
+  surface: z
+    .enum(["asphalt", "asphalt_grippy", "asphalt_worn"])
+    .optional()
+    .catch(undefined),
   eleOverride: z.number().finite().optional().catch(undefined),
   bankingOverrideDeg: z.number().finite().optional().catch(undefined),
 });
@@ -404,7 +485,7 @@ export const segmentSchema = z.object({
   fromId: z.string(),
   toId: z.string(),
   widthM: z.number().optional(),
-  surface: z.literal("asphalt").optional(),
+  surface: z.enum(["asphalt", "asphalt_grippy", "asphalt_worn"]).optional(),
   eleOverride: z.number().nullable().optional(),
   bankingOverrideDeg: z.number().nullable().optional(),
 });
@@ -423,6 +504,7 @@ export const trackProjectSchema = z.object({
   startS: z.number().nullable(),
   finishS: z.number().nullable(),
   kerbs: z.array(kerbSchema),
+  straightSections: z.array(straightSectionSchema).optional().catch([]),
   runoffs: z
     .array(runoffSectionSchema)
     .transform((items) =>
@@ -469,7 +551,7 @@ export interface SegmentInput {
   fromId: string;
   toId: string;
   widthM?: number;
-  surface?: "asphalt";
+  surface?: "asphalt" | "asphalt_grippy" | "asphalt_worn";
   eleOverride?: number;
   bankingOverrideDeg?: number;
 }

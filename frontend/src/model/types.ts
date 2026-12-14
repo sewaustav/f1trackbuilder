@@ -8,6 +8,7 @@ export type Tool =
   | "kerb"
   | "runoff"
   | "structure"
+  | "straight"
   | "pit"
   | "pitLimit"
   | "barrier"
@@ -151,6 +152,60 @@ export type KerbType =
   | "sawtooth";
 
 export type KerbSide = "left" | "right" | "both";
+
+/**
+ * Explicit straight section where active-aero straight mode may run
+ * (distances along the centerline, meters; endS < startS wraps through
+ * the finish on closed circuits). Sections are validated in the editor
+ * against the line curvature: a section covering a corner is rejected.
+ */
+export interface StraightSection {
+  id: string;
+  startS: number;
+  endS: number;
+}
+
+/**
+ * Track surface kinds. A track can mix surfaces per control point or per
+ * segment; the balanced `asphalt` (grip factor 1.0) is the default and
+ * reproduces the pre-surface behaviour exactly.
+ */
+export type SurfaceType = "asphalt" | "asphalt_grippy" | "asphalt_worn";
+
+export interface SurfaceSpec {
+  label: string;
+  /** Multiplies the tyre friction coefficient (mu) on this surface. */
+  gripFactor: number;
+  description: string;
+}
+
+export const SURFACE_TYPES: { value: SurfaceType; label: string }[] = [
+  { value: "asphalt", label: "Асфальт сбалансированный" },
+  { value: "asphalt_grippy", label: "Асфальт цепкий" },
+  { value: "asphalt_worn", label: "Асфальт стёртый" },
+];
+
+export const SURFACE_SPECS: Record<SurfaceType, SurfaceSpec> = {
+  asphalt: {
+    label: "Асфальт сбалансированный",
+    gripFactor: 1.0,
+    description: "Обычное покрытие с расчётным сцеплением.",
+  },
+  asphalt_grippy: {
+    label: "Асфальт цепкий",
+    gripFactor: 1.08,
+    description: "Свежий абразивный асфальт: сцепление выше базового.",
+  },
+  asphalt_worn: {
+    label: "Асфальт стёртый",
+    gripFactor: 0.92,
+    description: "Изношенное покрытие с меньшим сцеплением.",
+  },
+};
+
+export function surfaceGripFactor(surface?: SurfaceType): number {
+  return surface ? SURFACE_SPECS[surface].gripFactor : 1.0;
+}
 
 export interface KerbSection {
   id: string;
@@ -428,6 +483,7 @@ export interface TrackPoint {
   eleManual: number | null;
   bankingDeg: number;
   widthM: number;
+  surface?: SurfaceType;
   locked: boolean;
 }
 
@@ -439,7 +495,7 @@ export interface TrackSegment {
   fromId: string;
   toId: string;
   widthM?: number;
-  surface?: "asphalt";
+  surface?: SurfaceType;
   eleOverride?: number | null;
   bankingOverrideDeg?: number | null;
 }
@@ -448,6 +504,30 @@ export interface TrackSegment {
 export interface SegmentSelection {
   fromId: string;
   toId: string;
+}
+
+/**
+ * Active-aero "straight mode": on straights (inside explicit
+ * straight sections) drag is reduced; downforce is never
+ * changed. Absent = mode off, base aero everywhere.
+ */
+export interface StraightModeParams {
+  /** drag Cd·A in straight mode, m² (downforce is never changed) */
+  drag: number;
+  /** line radius above which a station may be in straight mode, m (default 250) */
+  radiusM?: number;
+  /** straight mode is disabled this far before a corner, m (default 150) */
+  lookaheadM?: number;
+  /** aero blend distance around mode switches, m (default 30) */
+  transitionM?: number;
+}
+
+/** One point of a speed-dependent engine power curve. */
+export interface PowerCurvePoint {
+  /** vehicle speed, km/h */
+  speedKph: number;
+  /** engine power at that speed, kW */
+  powerKw: number;
 }
 
 export interface CarParams {
@@ -463,6 +543,17 @@ export interface CarParams {
   massKg: number;
   /** combustion engine power, kW */
   powerKw: number;
+  /**
+   * Optional speed-dependent power curve (piecewise linear in speed,
+   * clamped at the end points). Empty/undefined keeps the constant
+   * `powerKw` behaviour.
+   */
+  powerCurve?: PowerCurvePoint[];
+  /**
+   * Optional active-aero straight mode (see StraightModeParams).
+   * Absent = off: base downforce/drag at every station.
+   */
+  straightMode?: StraightModeParams;
   /** aerodynamic downforce coefficient Cl·A, m² */
   downforce: number;
   /** aerodynamic drag coefficient Cd·A, m² */
@@ -483,6 +574,8 @@ export interface TrackProject {
   finishS?: number | null;
   /** kerb sections along the centerline */
   kerbs?: KerbSection[];
+  /** straight sections where straight mode (SM) may be active */
+  straightSections?: StraightSection[];
   /** optional per-segment overrides (width, surface, elevation, banking) */
   segments?: TrackSegment[];
   /** run-off zones outside the track edge */

@@ -54,6 +54,20 @@ describe("buildProfile segment overrides", () => {
     expect(untouched.bankingDeg).toBeCloseTo(0, 1);
   });
 
+  it("applies surface grip factors from points and segment overrides", () => {
+    const surfaced: TrackPoint[] = points.map((p, i) =>
+      i === 1 ? { ...p, surface: "asphalt_grippy" } : p,
+    );
+    const profile = buildProfile(surfaced, true, [], [], [
+      { fromId: "p3", toId: "p4", surface: "asphalt_worn" },
+    ]);
+
+    expect(stationAt(profile, profile.controlS[0]).surfaceGripFactor).toBeCloseTo(1.0, 6);
+    expect(stationAt(profile, profile.controlS[1]).surfaceGripFactor).toBeCloseTo(1.08, 6);
+    const segMid = (profile.controlS[2] + profile.controlS[3]) / 2;
+    expect(stationAt(profile, segMid).surfaceGripFactor).toBeCloseTo(0.92, 1);
+  });
+
   it("ignores overrides that do not match an adjacent control pair", () => {
     const profile = buildProfile(points, true, [], [], [
       { fromId: "p1", toId: "p3", widthM: 30 },
