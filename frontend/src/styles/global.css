@@ -825,6 +825,76 @@ select {
   vector-effect: non-scaling-stroke;
 }
 
+.telemetry-swatch.grade {
+  background: #38bdf8;
+}
+
+.telemetry-swatch.thrust {
+  background: #4ade80;
+}
+
+.telemetry-swatch.drag {
+  background: #f59e0b;
+}
+
+.telemetry-swatch.rolling {
+  background: #94a3b8;
+}
+
+.telemetry-grade-area {
+  fill: rgba(56, 189, 248, 0.18);
+}
+
+.telemetry-grade-line {
+  fill: none;
+  stroke: #38bdf8;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.telemetry-force-thrust {
+  fill: rgba(74, 222, 128, 0.4);
+}
+
+.telemetry-force-drag {
+  fill: rgba(245, 158, 11, 0.5);
+}
+
+.telemetry-force-rolling {
+  fill: rgba(148, 163, 184, 0.5);
+}
+
+.telemetry-force-grade {
+  fill: rgba(56, 189, 248, 0.5);
+}
+
+.telemetry-force-sum {
+  fill: none;
+  stroke: #e5e7eb;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.telemetry-cursor-dot.grade {
+  fill: #38bdf8;
+}
+
+.telemetry-cursor-dot.accel {
+  fill: #e5e7eb;
+}
+
+.telemetry-lane-label.grade {
+  fill: #38bdf8;
+}
+
+.telemetry-lane-label.accel {
+  fill: #e5e7eb;
+}
+
 .telemetry-corner {
   stroke: rgba(250, 204, 21, 0.32);
   stroke-width: 1;

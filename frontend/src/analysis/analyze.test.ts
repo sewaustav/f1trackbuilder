@@ -163,6 +163,49 @@ describe("analyzeTrack", () => {
     expect(decelStations).toBeGreaterThan(3);
   });
 
+  it("exposes grade and longitudinal force decomposition in telemetry", () => {
+    const uphill = Array.from({ length: 6 }, (_, i) => ({
+      ...point(`u${i}`, 47.57, 19.04 + i * 0.01),
+      eleMode: "manual" as const,
+      eleManual: i * 60,
+    }));
+    const analysis = analyzeTrack(uphill, false, car({ powerKw: 180 }));
+    const n = analysis.speedKph.length;
+
+    expect(analysis.thrustAccelMS2).toHaveLength(n);
+    expect(analysis.dragAccelMS2).toHaveLength(n);
+    expect(analysis.rollingAccelMS2).toHaveLength(n);
+    expect(analysis.gradeAccelMS2).toHaveLength(n);
+    expect(analysis.lapGradePct).toHaveLength(n);
+    expect(analysis.lapThrustAccelMS2).toHaveLength(n);
+    expect(analysis.lapDragAccelMS2).toHaveLength(n);
+    expect(analysis.lapRollingAccelMS2).toHaveLength(n);
+    expect(analysis.lapGradeAccelMS2).toHaveLength(n);
+
+    let uphillStations = 0;
+    for (let i = 0; i < n - 1; i++) {
+      expect(analysis.rollingAccelMS2[i]).toBeCloseTo(-0.25, 6);
+      expect(analysis.dragAccelMS2[i]).toBeLessThanOrEqual(0);
+      expect(analysis.thrustAccelMS2[i]).toBeGreaterThanOrEqual(0);
+      if (analysis.brake[i] > 0) {
+        expect(analysis.thrustAccelMS2[i]).toBe(0);
+      }
+      if (analysis.lapGradePct[i] > 5) {
+        uphillStations++;
+        expect(analysis.gradeAccelMS2[i]).toBeLessThan(-0.3);
+      }
+      if (analysis.brake[i] === 0 && analysis.throttle[i] > 0) {
+        const sum =
+          analysis.thrustAccelMS2[i] +
+          analysis.dragAccelMS2[i] +
+          analysis.rollingAccelMS2[i] +
+          analysis.gradeAccelMS2[i];
+        expect(Math.abs(sum - analysis.longAccelMS2[i])).toBeLessThan(0.75);
+      }
+    }
+    expect(uphillStations).toBeGreaterThan(3);
+  });
+
   it("has no dead zone between the pedals on a downhill straight", () => {
     const downhill = Array.from({ length: 6 }, (_, i) => ({
       ...point(`d${i}`, 47.57, 19.04 + i * 0.01),

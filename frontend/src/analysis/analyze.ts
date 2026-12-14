@@ -76,6 +76,16 @@ export interface TrackAnalysis {
   throttle: number[];
   /** brake pedal position per station, 0..1 (derived from the speed profile) */
   brake: number[];
+  /**
+   * Signed longitudinal force decomposition per station, m/s²:
+   * engine thrust (>= 0), aerodynamic drag (<= 0), rolling resistance
+   * (<= 0) and gravity along the grade (negative uphill). Together with
+   * the brake force (implicit while braking) they sum to `longAccelMS2`.
+   */
+  thrustAccelMS2: number[];
+  dragAccelMS2: number[];
+  rollingAccelMS2: number[];
+  gradeAccelMS2: number[];
   lapTimeS: number;
   topSpeedKph: number;
   avgSpeedKph: number;
@@ -97,6 +107,11 @@ export interface TrackAnalysis {
   lapThrottle: number[];
   lapBrake: number[];
   lapLongAccelMS2: number[];
+  lapGradePct: number[];
+  lapThrustAccelMS2: number[];
+  lapDragAccelMS2: number[];
+  lapRollingAccelMS2: number[];
+  lapGradeAccelMS2: number[];
   lapLineCurvature: number[];
   minRadiusM: number;
   warnings: TrackWarning[];
@@ -127,6 +142,10 @@ export const EMPTY_ANALYSIS: TrackAnalysis = {
   longAccelMS2: [],
   throttle: [],
   brake: [],
+  thrustAccelMS2: [],
+  dragAccelMS2: [],
+  rollingAccelMS2: [],
+  gradeAccelMS2: [],
   lapTimeS: 0,
   topSpeedKph: 0,
   avgSpeedKph: 0,
@@ -138,6 +157,11 @@ export const EMPTY_ANALYSIS: TrackAnalysis = {
   lapThrottle: [],
   lapBrake: [],
   lapLongAccelMS2: [],
+  lapGradePct: [],
+  lapThrustAccelMS2: [],
+  lapDragAccelMS2: [],
+  lapRollingAccelMS2: [],
+  lapGradeAccelMS2: [],
   lapLineCurvature: [],
   minRadiusM: Infinity,
   warnings: [],
@@ -455,15 +479,35 @@ function computeTelemetry(
   speeds: number[],
   car: CarParams,
   closed: boolean,
-): { longAccelMS2: number[]; throttle: number[]; brake: number[] } {
+): {
+  longAccelMS2: number[];
+  throttle: number[];
+  brake: number[];
+  thrustAccelMS2: number[];
+  dragAccelMS2: number[];
+  rollingAccelMS2: number[];
+  gradeAccelMS2: number[];
+} {
   const stations = profile.stations;
   const n = stations.length;
   const count = closed && n > 1 ? n - 1 : n;
   const longAccelMS2 = new Array<number>(n).fill(0);
   const throttle = new Array<number>(n).fill(0);
   const brake = new Array<number>(n).fill(0);
+  const thrustAccelMS2 = new Array<number>(n).fill(0);
+  const dragAccelMS2 = new Array<number>(n).fill(0);
+  const rollingAccelMS2 = new Array<number>(n).fill(0);
+  const gradeAccelMS2 = new Array<number>(n).fill(0);
   if (count < 2 || speeds.length === 0) {
-    return { longAccelMS2, throttle, brake };
+    return {
+      longAccelMS2,
+      throttle,
+      brake,
+      thrustAccelMS2,
+      dragAccelMS2,
+      rollingAccelMS2,
+      gradeAccelMS2,
+    };
   }
 
   const edges = closed ? count : count - 1;
@@ -498,7 +542,8 @@ function computeTelemetry(
       avg * avg * Math.abs(curvature[i] ?? 0),
       lateralLimit,
     );
-    const losses = dragDecel(avg, car) + ROLLING_DECEL;
+    const dragDecelValue = dragDecel(avg, car);
+    const losses = dragDecelValue + ROLLING_DECEL;
     const engineAvail = Math.max(
       0.25,
       driveAccel(avg, car, gripFactor) + losses,
@@ -518,6 +563,15 @@ function computeTelemetry(
       throttle[i] = 0;
       brake[i] = clampUnit(-required / brakeAvail);
     }
+
+    // Signed force decomposition of the longitudinal acceleration:
+    // thrust applied by the engine minus drag, rolling resistance and
+    // gravity along the grade. While braking the (implicit) brake force
+    // is longAccelMS2 minus this sum.
+    thrustAccelMS2[i] = throttle[i] * engineAvail;
+    dragAccelMS2[i] = -dragDecelValue;
+    rollingAccelMS2[i] = -ROLLING_DECEL;
+    gradeAccelMS2[i] = -gradeDecel;
   }
 
   // The closing sample duplicates station 0 on a closed lap.
@@ -525,9 +579,21 @@ function computeTelemetry(
     longAccelMS2[n - 1] = longAccelMS2[0];
     throttle[n - 1] = throttle[0];
     brake[n - 1] = brake[0];
+    thrustAccelMS2[n - 1] = thrustAccelMS2[0];
+    dragAccelMS2[n - 1] = dragAccelMS2[0];
+    rollingAccelMS2[n - 1] = rollingAccelMS2[0];
+    gradeAccelMS2[n - 1] = gradeAccelMS2[0];
   }
 
-  return { longAccelMS2, throttle, brake };
+  return {
+    longAccelMS2,
+    throttle,
+    brake,
+    thrustAccelMS2,
+    dragAccelMS2,
+    rollingAccelMS2,
+    gradeAccelMS2,
+  };
 }
 
 function detectCorners(
@@ -729,7 +795,15 @@ export function analyzeTrack(
     car,
     closed,
   );
-  const { longAccelMS2, throttle, brake } = computeTelemetry(
+  const {
+    longAccelMS2,
+    throttle,
+    brake,
+    thrustAccelMS2,
+    dragAccelMS2,
+    rollingAccelMS2,
+    gradeAccelMS2,
+  } = computeTelemetry(
     profile,
     lineCurvature,
     speeds,
@@ -777,6 +851,11 @@ export function analyzeTrack(
     brake,
     longAccelMS2,
     lineCurvature,
+    thrustAccelMS2,
+    dragAccelMS2,
+    rollingAccelMS2,
+    gradeAccelMS2,
+    profile.stations.map((station) => station.gradePct),
   ]);
 
   return {
@@ -791,6 +870,10 @@ export function analyzeTrack(
     longAccelMS2,
     throttle,
     brake,
+    thrustAccelMS2,
+    dragAccelMS2,
+    rollingAccelMS2,
+    gradeAccelMS2,
     lapTimeS,
     topSpeedKph,
     avgSpeedKph: lapTimeS > 0 ? (profile.lengthM / lapTimeS) * 3.6 : 0,
@@ -803,6 +886,11 @@ export function analyzeTrack(
     lapBrake: lap.arrays[2] ?? [],
     lapLongAccelMS2: lap.arrays[3] ?? [],
     lapLineCurvature: lap.arrays[4] ?? [],
+    lapThrustAccelMS2: lap.arrays[5] ?? [],
+    lapDragAccelMS2: lap.arrays[6] ?? [],
+    lapRollingAccelMS2: lap.arrays[7] ?? [],
+    lapGradeAccelMS2: lap.arrays[8] ?? [],
+    lapGradePct: lap.arrays[9] ?? [],
     minRadiusM: Number.isFinite(minRadiusM) ? minRadiusM : 0,
     warnings,
     crossings,
