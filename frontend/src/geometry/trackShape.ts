@@ -120,6 +120,119 @@ export function stationEdges(station: ShapeStation): {
   };
 }
 
+interface StationFrame {
+  headingDeg: number;
+  scale: number;
+  half: number;
+}
+
+/**
+ * Miter (bisector) frame at a station: the edge direction bisects the
+ * incoming/outgoing segments, so ribbon edges follow smooth offset
+ * curves through sharp corners instead of fanning into spikes at every
+ * station joint. The miter length compensates the turn angle (clamped)
+ * so the perpendicular half-width stays `half`.
+ */
+function miteredFrame(
+  stations: ShapeStation[],
+  index: number,
+  closed: boolean,
+): StationFrame {
+  const station = stations[index];
+  const half = safeHalfWidth(station);
+  const count = stationCount(stations.length, closed);
+  const fallback: StationFrame = {
+    headingDeg: station.headingDeg,
+    scale: 1,
+    half,
+  };
+  if (count < 2) return fallback;
+  const prev = stations[index > 0 ? index - 1 : closed ? count - 1 : index];
+  const next =
+    stations[index < count - 1 ? index + 1 : closed ? 0 : index];
+  const kx = M_PER_DEG_LON_EQ * Math.cos(station.lat * DEG);
+  const unit = (ax: number, ay: number, bx: number, by: number) => {
+    const dx = (bx - ax) * kx;
+    const dy = (by - ay) * M_PER_DEG_LAT;
+    const len = Math.hypot(dx, dy);
+    return len > 1e-9 ? [dx / len, dy / len] : null;
+  };
+  const v1 = unit(prev.lon, prev.lat, station.lon, station.lat);
+  const v2 = unit(station.lon, station.lat, next.lon, next.lat);
+  if (!v1 || !v2) return fallback;
+  let bx = v1[0] + v2[0];
+  let by = v1[1] + v2[1];
+  const bl = Math.hypot(bx, by);
+  if (bl < 1e-9) return fallback;
+  bx /= bl;
+  by /= bl;
+  const dot = Math.max(-1, Math.min(1, v1[0] * v2[0] + v1[1] * v2[1]));
+  const cosHalf = Math.sqrt(Math.max(0, (1 + dot) / 2));
+  const scale = Math.max(
+    1,
+    Math.min(1.8, cosHalf > 1e-6 ? 1 / cosHalf : 1.8),
+  );
+  return {
+    headingDeg: (Math.atan2(bx, by) * 180) / Math.PI,
+    scale,
+    half,
+  };
+}
+
+function miteredEdges(
+  stations: ShapeStation[],
+  index: number,
+  closed: boolean,
+): { left: [number, number]; right: [number, number] } {
+  const station = stations[index];
+  const frame = miteredFrame(stations, index, closed);
+  const right = offsetLatLon(
+    station.lat,
+    station.lon,
+    frame.headingDeg,
+    frame.half * frame.scale,
+  );
+  const left = offsetLatLon(
+    station.lat,
+    station.lon,
+    frame.headingDeg,
+    -frame.half * frame.scale,
+  );
+  return {
+    left: [left.lon, left.lat],
+    right: [right.lon, right.lat],
+  };
+}
+
+/** Station indices inside a distance range, in travel order (wrap-aware). */
+function orderedSectionIndices(
+  stations: ShapeStation[],
+  section: DistanceRange,
+  closed: boolean,
+): number[] {
+  const indices: number[] = [];
+  stations.forEach((st, i) => {
+    const inside =
+      closed && section.endS < section.startS
+        ? st.s >= section.startS || st.s <= section.endS
+        : st.s >= section.startS && st.s <= section.endS;
+    if (inside) indices.push(i);
+  });
+  if (closed && section.endS < section.startS) {
+    indices.sort((a, b) => {
+      const ka = stations[a].s >= section.startS ? 0 : 1;
+      const kb = stations[b].s >= section.startS ? 0 : 1;
+      return ka - kb || stations[a].s - stations[b].s;
+    });
+  }
+  return indices;
+}
+
+function approxDistM(a: ShapeStation, b: ShapeStation): number {
+  const kx = M_PER_DEG_LON_EQ * Math.cos(a.lat * DEG);
+  return Math.hypot((b.lon - a.lon) * kx, (b.lat - a.lat) * M_PER_DEG_LAT);
+}
+
 /** Closed ring of the real-width track surface, in lon/lat order. */
 export function buildTrackPolygon(
   stations: ShapeStation[],
@@ -132,7 +245,7 @@ export function buildTrackPolygon(
   const right: [number, number][] = [];
   const left: [number, number][] = [];
   for (let i = 0; i < n; i++) {
-    const edges = stationEdges(stations[i]);
+    const edges = miteredEdges(stations, i, closed);
     right.push(edges.right);
     left.push(edges.left);
   }
@@ -159,8 +272,29 @@ export function buildTrackSegments(
   for (let i = 0; i < n - 1; i++) {
     const a = stations[i];
     const b = stations[i + 1];
-    const ea = stationEdges(a);
-    const eb = stationEdges(b);
+    const ea = miteredEdges(stations, i, closed);
+    const eb = miteredEdges(stations, i + 1, closed);
+    // Shrink sharp-turn quads along-track so adjacent quads do not fold
+    // over each other on the inside of tight corners (visible seams).
+    const turnRad =
+      Math.abs((((b.headingDeg - a.headingDeg + 540) % 360) - 180) * DEG);
+    const shrink = Math.min(0.35, turnRad * 1.2);
+    const eaR: [number, number] = [
+      ea.right[0] + (eb.right[0] - ea.right[0]) * shrink * 0.5,
+      ea.right[1] + (eb.right[1] - ea.right[1]) * shrink * 0.5,
+    ];
+    const ebR: [number, number] = [
+      eb.right[0] + (ea.right[0] - eb.right[0]) * shrink * 0.5,
+      eb.right[1] + (ea.right[1] - eb.right[1]) * shrink * 0.5,
+    ];
+    const eaL: [number, number] = [
+      ea.left[0] + (eb.left[0] - ea.left[0]) * shrink * 0.5,
+      ea.left[1] + (eb.left[1] - ea.left[1]) * shrink * 0.5,
+    ];
+    const ebL: [number, number] = [
+      eb.left[0] + (ea.left[0] - eb.left[0]) * shrink * 0.5,
+      eb.left[1] + (ea.left[1] - eb.left[1]) * shrink * 0.5,
+    ];
     const fromIndex =
       a.segmentIndex ?? Math.min(Math.floor(i / CATMULL_SAMPLES), controlIds.length - 1);
     const controlCount = controlIds.length;
@@ -182,7 +316,7 @@ export function buildTrackSegments(
       },
       geometry: {
         type: "Polygon",
-        coordinates: [[ea.right, eb.right, eb.left, ea.left, ea.right]],
+        coordinates: [[eaR, ebR, ebL, eaL, eaR]],
       },
     });
   }
@@ -581,24 +715,41 @@ export function buildKerbs(
     if (!spec) continue;
     const sides: ("left" | "right")[] =
       section.side === "both" ? ["left", "right"] : [section.side];
-    const ordered = orderedSectionStations(stations, section, closed);
+    const orderedIdx = orderedSectionIndices(stations, section, closed);
+    const cumDist: number[] = [];
+    let acc = 0;
+    orderedIdx.forEach((idx, k) => {
+      if (k > 0) acc += approxDistM(stations[orderedIdx[k - 1]], stations[idx]);
+      cumDist.push(acc);
+    });
+    const totalDist = acc;
 
     for (const side of sides) {
       const sign = side === "right" ? 1 : -1;
       const inner: [number, number][] = [];
       const outer: [number, number][] = [];
-      for (const st of ordered) {
-        const half = safeHalfWidth(st);
-        const a = offsetLatLon(st.lat, st.lon, st.headingDeg, sign * half);
+      orderedIdx.forEach((idx, k) => {
+        const st = stations[idx];
+        const frame = miteredFrame(stations, idx, closed);
+        const taper = Math.max(
+          0,
+          Math.min(1, Math.min(cumDist[k], totalDist - cumDist[k]) / 16),
+        );
+        const a = offsetLatLon(
+          st.lat,
+          st.lon,
+          frame.headingDeg,
+          sign * frame.half * frame.scale,
+        );
         const b = offsetLatLon(
           st.lat,
           st.lon,
-          st.headingDeg,
-          sign * (half + spec.widthM),
+          frame.headingDeg,
+          sign * (frame.half + spec.widthM * taper) * frame.scale,
         );
         inner.push([a.lon, a.lat]);
         outer.push([b.lon, b.lat]);
-      }
+      });
       if (inner.length < 2) continue;
       const ring: [number, number][] = [...inner, ...outer.reverse()];
       ring.push(ring[0]);
@@ -687,7 +838,14 @@ export function buildRunoffs(
   }
 
   for (const section of sections) {
-    const ordered = orderedSectionStations(stations, section, closed);
+    const orderedIdx = orderedSectionIndices(stations, section, closed);
+    const cumDist: number[] = [];
+    let acc = 0;
+    orderedIdx.forEach((idx, k) => {
+      if (k > 0) acc += approxDistM(stations[orderedIdx[k - 1]], stations[idx]);
+      cumDist.push(acc);
+    });
+    const totalDist = acc;
     const sides: { side: "left" | "right" }[] = [
       { side: "left" },
       { side: "right" },
@@ -702,18 +860,28 @@ export function buildRunoffs(
       const sign = side === "right" ? 1 : -1;
       const inner: [number, number][] = [];
       const outer: [number, number][] = [];
-      for (const st of ordered) {
-        const half = safeHalfWidth(st);
-        const a = offsetLatLon(st.lat, st.lon, st.headingDeg, sign * half);
+      orderedIdx.forEach((idx, k) => {
+        const st = stations[idx];
+        const frame = miteredFrame(stations, idx, closed);
+        const taper = Math.max(
+          0,
+          Math.min(1, Math.min(cumDist[k], totalDist - cumDist[k]) / 16),
+        );
+        const a = offsetLatLon(
+          st.lat,
+          st.lon,
+          frame.headingDeg,
+          sign * frame.half * frame.scale,
+        );
         const b = offsetLatLon(
           st.lat,
           st.lon,
-          st.headingDeg,
-          sign * (half + widthM),
+          frame.headingDeg,
+          sign * (frame.half + widthM * taper) * frame.scale,
         );
         inner.push([a.lon, a.lat]);
         outer.push([b.lon, b.lat]);
-      }
+      });
       if (inner.length < 2) continue;
       const ring: [number, number][] = [...inner, ...outer.reverse()];
       ring.push(ring[0]);
@@ -746,12 +914,12 @@ export function buildStructures(
   }
 
   for (const structure of structures) {
-    const ordered = orderedSectionStations(stations, structure, closed);
-    if (ordered.length < 2) continue;
+    const orderedIdx = orderedSectionIndices(stations, structure, closed);
+    if (orderedIdx.length < 2) continue;
     const right: [number, number][] = [];
     const left: [number, number][] = [];
-    for (const st of ordered) {
-      const edges = stationEdges(st);
+    for (const idx of orderedIdx) {
+      const edges = miteredEdges(stations, idx, closed);
       right.push(edges.right);
       left.push(edges.left);
     }
