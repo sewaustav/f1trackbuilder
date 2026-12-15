@@ -222,6 +222,49 @@ function buildHairpinCase(radiusM: number, widthM: number, step = 5): SyntheticC
   };
 }
 
+/**
+ * Sparse-vertex short-link chicane (Montreal T13-T14 drawing class): only
+ * vertex control points (turn +-50 deg, link 15/25 m), polygon edges
+ * subdivided at the given spacing. The spline concentrates each turn at
+ * its vertex and the adaptive curvature window truncates at both
+ * inflections of the short second arc, so the measured radius (and thus
+ * the speed) stays tight. A fixed-40 m remeasure override for sustained
+ * both-sided truncations was evaluated on the bench (Montreal: 104 ->
+ * 138 km/h, Spa/Madring unchanged) but REJECTED: shifting the chicane
+ * vertices by 1-2 m moves the minimum by up to ~35-44 km/h with the rule
+ * (and up to ~51 km/h without it), i.e. the drawn geometry itself is
+ * hypersensitive and the threshold trigger toggles. Left as a known
+ * limitation — see docs/LINE_SOLVER_DIAGNOSTICS.md section 12. These
+ * expectations pin the current behaviour; flip them together with the
+ * doc when a replacement solver (section 6 criteria) lands.
+ */
+function buildSparseVertexChicane(linkM: number, step: number): SyntheticCase {
+  const t = (50 * Math.PI) / 180;
+  const v1 = { x: 0, y: 0 };
+  const v2 = { x: v1.x + linkM * Math.cos(t), y: v1.y + linkM * Math.sin(t) };
+  const poly = [
+    { x: -1200, y: 0 }, { x: -400, y: 0 }, { x: -80, y: 0 },
+    v1, v2,
+    { x: v2.x + 80, y: v2.y }, { x: v2.x + 400, y: v2.y }, { x: v2.x + 1200, y: v2.y },
+  ];
+  const raw: LatLon[] = [];
+  poly.forEach((p, pi) => {
+    const next = poly[(pi + 1) % poly.length];
+    if (pi === poly.length - 1) { raw.push(ll(p.x, p.y)); return; }
+    const len = Math.hypot(next.x - p.x, next.y - p.y);
+    const nn = Math.max(1, Math.round(len / step));
+    for (let i = 0; i < nn; i++) {
+      raw.push(ll(p.x + ((next.x - p.x) * i) / nn, p.y + ((next.y - p.y) * i) / nn));
+    }
+  });
+  return {
+    points: dedupe(raw).map((p) => ctrlPointFrom(p, 12)),
+    entryS: 1110,
+    apexS: 1200 + linkM / 2,
+    exitS: 1420,
+  };
+}
+
 describe("racing-line solver on synthetic corners (characterization)", () => {
   it("90° R70 corridor ±4.4: saturates inside, never pre-positions outside", () => {
     const m = measure(buildCase("90", 12));
@@ -279,6 +322,23 @@ describe("racing-line solver on synthetic corners (characterization)", () => {
     const dense = measure(buildCase("90", 12, 10));
     const sparse = measure(buildCase("90", 12, 40));
     expect(sparse.radiusDirectM).toBeLessThan(dense.radiusDirectM);
+  });
+
+  // Known limitation (section 12): sparse-vertex short-link chicanes are
+  // measured tight because the adaptive window truncates at both
+  // inflections of the short arc. Bench (link 25/step 40): baseline window
+  // radius ~45 m, min speed ~106 km/h; link 15/step 40: ~71 m, ~142 km/h.
+  it("sparse-vertex short-link chicane stays tight (known limitation)", () => {
+    const m25 = measure(buildSparseVertexChicane(25, 40));
+    expect(m25.radiusWindowM).toBeGreaterThanOrEqual(38);
+    expect(m25.radiusWindowM).toBeLessThanOrEqual(52);
+    expect(m25.minSpeedKph).toBeGreaterThanOrEqual(95);
+    expect(m25.minSpeedKph).toBeLessThanOrEqual(115);
+    const m15 = measure(buildSparseVertexChicane(15, 40));
+    expect(m15.radiusWindowM).toBeGreaterThanOrEqual(60);
+    expect(m15.radiusWindowM).toBeLessThanOrEqual(82);
+    expect(m15.minSpeedKph).toBeGreaterThanOrEqual(130);
+    expect(m15.minSpeedKph).toBeLessThanOrEqual(155);
   });
 
   // Tight-window override (radius < 25 m -> fixed 60 m window): a genuine
