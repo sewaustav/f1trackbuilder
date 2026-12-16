@@ -792,6 +792,24 @@ select {
   vector-effect: non-scaling-stroke;
 }
 
+.telemetry-apex-line {
+  stroke: #f472b6;
+  stroke-width: 1.6;
+  stroke-dasharray: 6 4;
+  opacity: 0.9;
+}
+
+.telemetry-apex-dot {
+  fill: #f472b6;
+  stroke: #fff;
+  stroke-width: 0.8;
+}
+
+.telemetry-swatch.apex {
+  background: repeating-linear-gradient(90deg, #f472b6 0 6px, transparent 6px 10px);
+  height: 3px;
+}
+
 .telemetry-speed-line {
   stroke-width: 2.4;
   stroke-linejoin: round;

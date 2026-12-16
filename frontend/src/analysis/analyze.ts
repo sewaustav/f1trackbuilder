@@ -23,6 +23,13 @@ import { inStraightSection } from "./straightSections";
 import { buildRunoffLimits } from "./runoffs";
 import { computeRacingLine, type RacingPoint } from "./racing";
 import {
+  classifyApexMode,
+  computeApexSpeeds,
+  type ApexCornerInfo,
+} from "./apexModel";
+
+export type { ApexCornerInfo, ApexMode } from "./apexModel";
+import {
   validateProfile,
   validateTrack,
   type TrackCrossing,
@@ -60,7 +67,7 @@ const TYRE_LOAD_SENSITIVITY = 0.08;
  * Eau Rouge/Raidillon climb: ×3 lowers the exit-of-climb speed by
  * ~11–16 km/h at full throttle versus ×1.
  */
-const UPHILL_GRADE_FACTOR = 3;
+export const UPHILL_GRADE_FACTOR = 3;
 
 export interface Corner {
   startS: number;
@@ -126,6 +133,18 @@ export interface TrackAnalysis {
   lapRollingAccelMS2: number[];
   lapGradeAccelMS2: number[];
   lapLineCurvature: number[];
+  /**
+   * Hybrid apex-model comparison (experiment): speeds from apex targets
+   * only, plus per-corner deltas vs the main solver. Absolute arrays align
+   * with `speedKph`; `lap*` variants are rotated like the main series.
+   */
+  apexSpeedKph?: number[];
+  apexThrottle?: number[];
+  apexBrake?: number[];
+  lapApexSpeedKph?: number[];
+  lapApexThrottle?: number[];
+  lapApexBrake?: number[];
+  apexCorners?: ApexCornerInfo[];
   minRadiusM: number;
   warnings: TrackWarning[];
   crossings: TrackCrossing[];
@@ -176,6 +195,13 @@ export const EMPTY_ANALYSIS: TrackAnalysis = {
   lapRollingAccelMS2: [],
   lapGradeAccelMS2: [],
   lapLineCurvature: [],
+  apexSpeedKph: [],
+  apexThrottle: [],
+  apexBrake: [],
+  lapApexSpeedKph: [],
+  lapApexThrottle: [],
+  lapApexBrake: [],
+  apexCorners: [],
   minRadiusM: Infinity,
   warnings: [],
   crossings: [],
@@ -1036,6 +1062,35 @@ export function analyzeTrack(
           .map((item) => item.corner)
       : detected;
 
+  const apexModel = computeApexSpeeds({
+    profile,
+    lineCurvature,
+    limits,
+    car,
+    closed,
+    straightSections: options.straightSections ?? [],
+    corners: detected,
+    solverSpeedKph: speedKph,
+    originS: origin,
+  });
+  const apexTelemetry = computeTelemetry(
+    profile,
+    lineCurvature,
+    apexModel.speeds,
+    car,
+    closed,
+    options.straightSections ?? [],
+  );
+  const apexSpeedKph = new Array<number>(n).fill(0);
+  for (let i = 0; i < n; i++)
+    apexSpeedKph[i] = (apexModel.speeds[i % count] ?? 0) * 3.6;
+  for (const info of apexModel.corners) {
+    info.mode = classifyApexMode(
+      apexTelemetry.throttle[info.index] ?? 0,
+      apexTelemetry.brake[info.index] ?? 0,
+    );
+  }
+
   const { warnings, crossings } = validateTrack(
     profile.stations,
     closed,
@@ -1056,6 +1111,9 @@ export function analyzeTrack(
     rollingAccelMS2,
     gradeAccelMS2,
     profile.stations.map((station) => station.gradePct),
+    apexSpeedKph,
+    apexTelemetry.throttle,
+    apexTelemetry.brake,
   ]);
 
   return {
@@ -1091,6 +1149,13 @@ export function analyzeTrack(
     lapRollingAccelMS2: lap.arrays[7] ?? [],
     lapGradeAccelMS2: lap.arrays[8] ?? [],
     lapGradePct: lap.arrays[9] ?? [],
+    apexSpeedKph,
+    apexThrottle: apexTelemetry.throttle,
+    apexBrake: apexTelemetry.brake,
+    lapApexSpeedKph: lap.arrays[10] ?? [],
+    lapApexThrottle: lap.arrays[11] ?? [],
+    lapApexBrake: lap.arrays[12] ?? [],
+    apexCorners: apexModel.corners,
     minRadiusM: Number.isFinite(minRadiusM) ? minRadiusM : 0,
     warnings,
     crossings,

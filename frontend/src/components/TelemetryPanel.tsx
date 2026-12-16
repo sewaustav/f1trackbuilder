@@ -31,6 +31,7 @@ interface TelemetrySample {
   speed: number;
   throttle: number;
   brake: number;
+  apexSpeed: number | null;
 }
 
 interface TelemetryPanelProps {
@@ -91,6 +92,7 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
   const [zoom, setZoom] = useState<[number, number] | null>(null);
   const [brush, setBrush] = useState<[number, number] | null>(null);
   const [hoverS, setHoverS] = useState<number | null>(null);
+  const [showApex, setShowApex] = useState(true);
 
   const lengthM = Math.max(0, analysis.profile.lengthM);
   const stations = analysis.profile.stations;
@@ -104,6 +106,9 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
   const lapSpeed = analysis.lapSpeedKph?.length ? analysis.lapSpeedKph : analysis.speedKph;
   const lapThrottle = analysis.lapThrottle?.length ? analysis.lapThrottle : analysis.throttle;
   const lapBrake = analysis.lapBrake?.length ? analysis.lapBrake : analysis.brake;
+  const lapApexSpeed = analysis.lapApexSpeedKph?.length
+    ? analysis.lapApexSpeedKph
+    : null;
 
   const series = useMemo<TelemetrySample[]>(
     () =>
@@ -112,8 +117,9 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
         speed: lapSpeed[index] ?? 0,
         throttle: lapThrottle[index] ?? 0,
         brake: lapBrake[index] ?? 0,
+        apexSpeed: lapApexSpeed?.[index] ?? null,
       })),
-    [lapStations, lapSpeed, lapThrottle, lapBrake],
+    [lapStations, lapSpeed, lapThrottle, lapBrake, lapApexSpeed],
   );
 
   const displayCorners = useMemo(
@@ -145,6 +151,10 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
     for (const sample of series) {
       min = Math.min(min, sample.speed);
       max = Math.max(max, sample.speed);
+      if (sample.apexSpeed !== null) {
+        min = Math.min(min, sample.apexSpeed);
+        max = Math.max(max, sample.apexSpeed);
+      }
     }
     const lo = Math.max(0, Math.floor((min - 15) / 20) * 20);
     const hi = Math.max(lo + 20, Math.ceil((max + 15) / 20) * 20);
@@ -348,6 +358,16 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
           <span className="telemetry-legend-item">
             <i className="telemetry-swatch brake" /> Тормоз
           </span>
+          {lapApexSpeed ? (
+            <label className="telemetry-legend-item telemetry-apex-toggle">
+              <input
+                type="checkbox"
+                checked={showApex}
+                onChange={(event) => setShowApex(event.target.checked)}
+              />
+              <i className="telemetry-swatch apex" /> Апекс-модель
+            </label>
+          ) : null}
           <span className="telemetry-scale" title="Раскраска racing line на карте">
             <span className="telemetry-scale-bar" style={{ background: speedGradientCss() }} />
             <span className="telemetry-scale-labels">
@@ -518,6 +538,37 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
                 stroke="url(#telemetry-speed-stroke)"
                 className="telemetry-speed-line"
               />
+              {showApex && lapApexSpeed ? (
+                <path
+                  d={linePath(
+                    viewSeries.filter((sample) => sample.apexSpeed !== null),
+                    (sample) => ySpeed(sample.apexSpeed ?? 0),
+                  )}
+                  fill="none"
+                  className="telemetry-apex-line"
+                />
+              ) : null}
+              {showApex
+                ? (analysis.apexCorners ?? [])
+                    .filter(
+                      (c) =>
+                        c.lapApexS >= viewMin && c.lapApexS <= viewMax,
+                    )
+                    .map((c) => (
+                      <circle
+                        key={c.apexS}
+                        cx={x(c.lapApexS)}
+                        cy={ySpeed(c.targetKph)}
+                        r={3.5}
+                        className="telemetry-apex-dot"
+                      >
+                        <title>
+                          Апекс {Math.round(c.targetKph)} км/ч · солвер{" "}
+                          {Math.round(c.solverKph)} км/ч
+                        </title>
+                      </circle>
+                    ))
+                : null}
 
               <path
                 d={areaPath(
@@ -583,7 +634,7 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
                   <g transform={`translate(${tooltipX}, ${SPEED_TOP + 8})`}>
                     <rect
                       width={tooltipW}
-                      height={62}
+                      height={hover.apexSpeed !== null ? 80 : 62}
                       rx={6}
                       className="telemetry-tooltip-bg"
                     />
@@ -597,6 +648,11 @@ export function TelemetryPanel({ analysis, closed }: TelemetryPanelProps) {
                       Газ {Math.round(hover.throttle * 100)}% · тормоз{" "}
                       {Math.round(hover.brake * 100)}%
                     </text>
+                    {hover.apexSpeed !== null ? (
+                      <text x={10} y={70} className="telemetry-tooltip-text">
+                        Апекс-мод. {Math.round(hover.apexSpeed)} км/ч
+                      </text>
+                    ) : null}
                   </g>
                 </>
               ) : null}
