@@ -483,6 +483,8 @@ export interface TrackPoint {
   eleManual: number | null;
   bankingDeg: number;
   widthM: number;
+  /** deviation from the project default width (set when the user edits width after a default exists, or when a default is first established) */
+  widthDeltaM?: number;
   surface?: SurfaceType;
   locked: boolean;
 }
@@ -495,6 +497,7 @@ export interface TrackSegment {
   fromId: string;
   toId: string;
   widthM?: number;
+  widthDeltaM?: number;
   surface?: SurfaceType;
   eleOverride?: number | null;
   bankingOverrideDeg?: number | null;
@@ -566,6 +569,8 @@ export interface TrackProject {
   schemaVersion: 1;
   name: string;
   closed: boolean;
+  /** default track width in meters; points/segments with widthDeltaM follow it */
+  defaultWidthM?: number;
   points: TrackPoint[];
   car: CarParams;
   /** start line position in meters from points[0], closed circuits only */

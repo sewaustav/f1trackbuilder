@@ -118,6 +118,7 @@ export const pointSchema = z.object({
     .finite()
     .catch(12)
     .transform((value) => clamp(Math.max(0, value), 1, 60)),
+  widthDeltaM: z.number().finite().optional().catch(undefined),
   surface: z
     .enum(["asphalt", "asphalt_grippy", "asphalt_worn"])
     .optional()
@@ -485,6 +486,7 @@ export const segmentSchema = z.object({
   fromId: z.string(),
   toId: z.string(),
   widthM: z.number().optional(),
+  widthDeltaM: z.number().optional(),
   surface: z.enum(["asphalt", "asphalt_grippy", "asphalt_worn"]).optional(),
   eleOverride: z.number().nullable().optional(),
   bankingOverrideDeg: z.number().nullable().optional(),
@@ -499,6 +501,7 @@ export const trackProjectSchema = z.object({
   schemaVersion: z.literal(1),
   name: z.string(),
   closed: z.boolean(),
+  defaultWidthM: z.number().finite().positive().optional().catch(undefined),
   points: z.array(pointSchema).min(2),
   car: carSchema,
   startS: z.number().nullable(),
