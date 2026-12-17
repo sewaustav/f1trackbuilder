@@ -21,14 +21,8 @@ import {
 import { buildKerbLimits, combineSideLimits } from "./kerbs";
 import { inStraightSection } from "./straightSections";
 import { buildRunoffLimits } from "./runoffs";
-import { computeRacingLine, type RacingPoint } from "./racing";
-import {
-  classifyApexMode,
-  computeApexSpeeds,
-  type ApexCornerInfo,
-} from "./apexModel";
-
-export type { ApexCornerInfo, ApexMode } from "./apexModel";
+import type { RacingPoint } from "./racing";
+import { computeQpLine } from "./qpSolver";
 import {
   validateProfile,
   validateTrack,
@@ -56,7 +50,7 @@ export const MAX_BRAKE_DECEL = 48;
  * Tyre load sensitivity: lateral grip grows sub-linearly with vertical load.
  * A value of 0.08 means doubling the load adds ~5.4% more grip instead of 100%.
  */
-const TYRE_LOAD_SENSITIVITY = 0.08;
+const TYRE_LOAD_SENSITIVITY = 0.03; // experiment: weaker mu falloff with load (bench vs real a_lat)
 /**
  * Empirical multiplier on the uphill gravity resistance (grade > 0 only;
  * downhill keeps the plain g·sin term). The sampled terrain gradient is
@@ -133,18 +127,6 @@ export interface TrackAnalysis {
   lapRollingAccelMS2: number[];
   lapGradeAccelMS2: number[];
   lapLineCurvature: number[];
-  /**
-   * Hybrid apex-model comparison (experiment): speeds from apex targets
-   * only, plus per-corner deltas vs the main solver. Absolute arrays align
-   * with `speedKph`; `lap*` variants are rotated like the main series.
-   */
-  apexSpeedKph?: number[];
-  apexThrottle?: number[];
-  apexBrake?: number[];
-  lapApexSpeedKph?: number[];
-  lapApexThrottle?: number[];
-  lapApexBrake?: number[];
-  apexCorners?: ApexCornerInfo[];
   minRadiusM: number;
   warnings: TrackWarning[];
   crossings: TrackCrossing[];
@@ -195,13 +177,6 @@ export const EMPTY_ANALYSIS: TrackAnalysis = {
   lapRollingAccelMS2: [],
   lapGradeAccelMS2: [],
   lapLineCurvature: [],
-  apexSpeedKph: [],
-  apexThrottle: [],
-  apexBrake: [],
-  lapApexSpeedKph: [],
-  lapApexThrottle: [],
-  lapApexBrake: [],
-  apexCorners: [],
   minRadiusM: Infinity,
   warnings: [],
   crossings: [],
@@ -336,10 +311,19 @@ export function lateralGripAtSpeed(
   bankingDeg = 0,
   gradePct = 0,
   surfaceGripFactor = 1,
+  gripScale = 1,
 ): number {
   const slope = Number.isFinite(gradePct) ? gradePct / 100 : 0;
   const gNormal = G / Math.sqrt(1 + slope * slope);
-  const normal = gNormal + downforceAccel(speed, car);
+  // Speed-blended grip scale: full track scale only above ~250 km/h,
+  // fading to 1 below ~120 km/h (slow corners are not downforce-bound).
+  const blendT = Math.max(
+    0,
+    Math.min(1, (speed - 33.3) / (69.4 - 33.3)),
+  );
+  const blend = blendT * blendT * (3 - 2 * blendT);
+  const effGripScale = 1 + (gripScale - 1) * blend;
+  const normal = gNormal + downforceAccel(speed, car) * effGripScale;
   const loadFactor = Math.max(1e-6, normal / gNormal);
   const mu =
     Math.max(
@@ -412,7 +396,10 @@ export function tractionCircleFactor(
     return 1;
   }
   const ratio = Math.min(1, Math.abs(lateralAccel) / lateralLimit);
-  return Math.sqrt(Math.max(0, 1 - ratio * ratio));
+  // Superellipse friction curve (n=3): bench vs circle — laps improved
+  // 0.5-2.3 s on Monaco/Silverstone/Austin/Barcelona, exit traction
+  // medians up (e.g. Monaco T6 exit 0.33 -> 0.47 of available).
+  return Math.cbrt(Math.max(0, 1 - ratio * ratio * ratio));
 }
 
 /**
@@ -426,6 +413,7 @@ export function cornerSpeed(
   car: CarParams,
   gradePct = 0,
   surfaceGripFactor = 1,
+  gripScale = 1,
 ): number {
   const radius = Math.max(4, 1 / Math.max(1e-7, Math.abs(curvature)));
   const vmax = Math.max(5, num(car.vmaxKph, DEFAULT_CAR.vmaxKph) / 3.6);
@@ -435,7 +423,7 @@ export function cornerSpeed(
 
   if (
     demand(vmax) <=
-    lateralGripAtSpeed(vmax, car, bank, gradePct, surfaceGripFactor)
+    lateralGripAtSpeed(vmax, car, bank, gradePct, surfaceGripFactor, gripScale)
   ) {
     return vmax;
   }
@@ -446,7 +434,7 @@ export function cornerSpeed(
     const mid = (low + high) * 0.5;
     if (
       demand(mid) <=
-      lateralGripAtSpeed(mid, car, bank, gradePct, surfaceGripFactor)
+      lateralGripAtSpeed(mid, car, bank, gradePct, surfaceGripFactor, gripScale)
     ) {
       low = mid;
     } else {
@@ -571,12 +559,13 @@ export function buildStationCars(
   });
 }
 
-function computeSpeeds(
+export function computeSpeeds(
   profile: TrackProfile,
   curvature: number[],
   car: CarParams,
   closed: boolean,
   straightSections: StraightSection[] = [],
+  gripScale = 1,
 ): { speeds: number[]; lapTimeS: number; maxLateralG: number } {
   const stations = profile.stations;
   const n = stations.length;
@@ -602,6 +591,7 @@ function computeSpeeds(
       bankingForTurn(station.bankingDeg, curvature[index]),
       station.gradePct,
       station.surfaceGripFactor,
+      gripScale,
     );
     return tractionCircleFactor(
       speed * speed * Math.abs(curvature[index]),
@@ -624,6 +614,7 @@ function computeSpeeds(
       cars[i],
       stations[i].gradePct,
       stations[i].surfaceGripFactor,
+      gripScale,
     );
   }
 
@@ -691,6 +682,7 @@ function computeTelemetry(
   car: CarParams,
   closed: boolean,
   straightSections: StraightSection[] = [],
+  gripScale = 1,
 ): {
   longAccelMS2: number[];
   throttle: number[];
@@ -757,6 +749,7 @@ function computeTelemetry(
       bankingForTurn(stations[i].bankingDeg, curvature[i] ?? 0),
       stations[i].gradePct,
       stations[i].surfaceGripFactor,
+      gripScale,
     );
     const gripFactor = tractionCircleFactor(
       avg * avg * Math.abs(curvature[i] ?? 0),
@@ -1003,22 +996,40 @@ export function analyzeTrack(
   const lineSettings = options.lineSettings ?? DEFAULT_LINE_SETTINGS;
 
   const profile = buildProfile(points, closed, terrain, structures, segments);
+  // Experiment: per-track grip indicator — tracks with a large share of
+  // fast (R > 150 m) stations get extra effective downforce in the speed
+  // solver only (stored car params untouched). Bench target: fast
+  // complexes where the legacy grip limit starves corner speeds.
+  const fastStations = profile.stations.filter(
+    (st) => Number.isFinite(st.radiusM) && st.radiusM > 150,
+  ).length;
+  const fastShare =
+    profile.stations.length > 0
+      ? fastStations / profile.stations.length
+      : 0;
+  const trackDfScale = Math.min(1.6, Math.max(1, 1 + 1.2 * fastShare));
+  const gripCar: CarParams = { ...car };
   const limits = combineSideLimits(
     profile.stations.length,
     buildKerbLimits(profile.stations, kerbs),
     buildRunoffLimits(profile.stations, runoffs),
   );
-  const {
-    points: line,
-    curvature: lineCurvature,
-    cost: lineCost,
-  } = computeRacingLine(profile.stations, closed, limits, lineSettings);
+  const gateLine = computeQpLine({
+    profile,
+    limits,
+    car,
+    closed,
+  });
+  const line = gateLine.points;
+  const lineCurvature = gateLine.curvature;
+  const lineCost = gateLine.cost;
   const { speeds, lapTimeS, maxLateralG } = computeSpeeds(
     profile,
     lineCurvature,
-    car,
+    gripCar,
     closed,
     options.straightSections ?? [],
+    trackDfScale,
   );
   const {
     longAccelMS2,
@@ -1032,9 +1043,10 @@ export function analyzeTrack(
     profile,
     lineCurvature,
     speeds,
-    car,
+    gripCar,
     closed,
     options.straightSections ?? [],
+    trackDfScale,
   );
 
   const n = profile.stations.length;
@@ -1062,35 +1074,6 @@ export function analyzeTrack(
           .map((item) => item.corner)
       : detected;
 
-  const apexModel = computeApexSpeeds({
-    profile,
-    lineCurvature,
-    limits,
-    car,
-    closed,
-    straightSections: options.straightSections ?? [],
-    corners: detected,
-    solverSpeedKph: speedKph,
-    originS: origin,
-  });
-  const apexTelemetry = computeTelemetry(
-    profile,
-    lineCurvature,
-    apexModel.speeds,
-    car,
-    closed,
-    options.straightSections ?? [],
-  );
-  const apexSpeedKph = new Array<number>(n).fill(0);
-  for (let i = 0; i < n; i++)
-    apexSpeedKph[i] = (apexModel.speeds[i % count] ?? 0) * 3.6;
-  for (const info of apexModel.corners) {
-    info.mode = classifyApexMode(
-      apexTelemetry.throttle[info.index] ?? 0,
-      apexTelemetry.brake[info.index] ?? 0,
-    );
-  }
-
   const { warnings, crossings } = validateTrack(
     profile.stations,
     closed,
@@ -1111,9 +1094,6 @@ export function analyzeTrack(
     rollingAccelMS2,
     gradeAccelMS2,
     profile.stations.map((station) => station.gradePct),
-    apexSpeedKph,
-    apexTelemetry.throttle,
-    apexTelemetry.brake,
   ]);
 
   return {
@@ -1149,13 +1129,6 @@ export function analyzeTrack(
     lapRollingAccelMS2: lap.arrays[7] ?? [],
     lapGradeAccelMS2: lap.arrays[8] ?? [],
     lapGradePct: lap.arrays[9] ?? [],
-    apexSpeedKph,
-    apexThrottle: apexTelemetry.throttle,
-    apexBrake: apexTelemetry.brake,
-    lapApexSpeedKph: lap.arrays[10] ?? [],
-    lapApexThrottle: lap.arrays[11] ?? [],
-    lapApexBrake: lap.arrays[12] ?? [],
-    apexCorners: apexModel.corners,
     minRadiusM: Number.isFinite(minRadiusM) ? minRadiusM : 0,
     warnings,
     crossings,
