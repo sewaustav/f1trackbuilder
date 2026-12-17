@@ -100,3 +100,17 @@ describe("buildProfile curvature", () => {
     expect(error).toBeLessThan(0.03);
   });
 });
+
+describe("buildProfile default width deltas", () => {
+  it("applies point width deltas relative to the project default", () => {
+    const pts = [
+      { ...point("p1", 47.57, 19.04), widthDeltaM: 0 },
+      { ...point("p2", 47.57, 19.05), widthDeltaM: 2 },
+      { ...point("p3", 47.58, 19.05), widthDeltaM: 0 },
+      { ...point("p4", 47.58, 19.04), widthDeltaM: 0 },
+    ];
+    const profile = buildProfile(pts, true, [], [], [], 11);
+    expect(stationAt(profile, profile.controlS[1]).widthM).toBeCloseTo(13, 1);
+    expect(stationAt(profile, profile.controlS[0]).widthM).toBeCloseTo(11, 1);
+  });
+});

@@ -35,6 +35,7 @@ import { getMapView } from "../map/mapRef";
 import { isUUID, newUUID } from "../utils/ids";
 
 interface Snapshot {
+  defaultWidthM?: number;
   points: TrackPoint[];
   closed: boolean;
   startS: number | null;
@@ -67,6 +68,7 @@ interface ProjectStore {
   corners: CornerMarker[];
   pitLane: PitLane;
   lineSettings: RacingLineSettings;
+  defaultWidthM?: number;
   selectedKerbId: string | null;
   selectedStraightId: string | null;
   selectedRunoffId: string | null;
@@ -95,6 +97,7 @@ interface ProjectStore {
   setTool: (tool: Tool) => void;
   updateCar: (patch: Partial<CarParams>) => void;
   setName: (name: string) => void;
+  setDefaultWidthM: (value: number) => void;
   requestTerrain: () => void;
   setTerrain: (
     patch: Partial<
@@ -162,6 +165,7 @@ interface ProjectStore {
     patch?: Partial<Omit<TrackPoint, "id">>,
   ) => string | null;
   movePoint: (id: string, lat: number, lon: number) => void;
+  moveCorner: (id: string, lat: number, lon: number) => void;
   updatePoint: (id: string, patch: Partial<TrackPoint>) => void;
   applySurfaceToTrack: (surface: SurfaceType) => void;
   patchPoint: (id: string, patch: Partial<TrackPoint>) => void;
@@ -205,6 +209,7 @@ function clonePitLane(pitLane: PitLane): PitLane {
 function snapshot(
   state: Pick<
     ProjectStore,
+    | "defaultWidthM"
     | "points"
     | "closed"
     | "startS"
@@ -221,6 +226,7 @@ function snapshot(
   >,
 ): Snapshot {
   return {
+    defaultWidthM: state.defaultWidthM,
     closed: state.closed,
     startS: state.startS,
     finishS: state.finishS,
@@ -260,6 +266,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   corners: [],
   pitLane: clonePitLane(DEFAULT_PIT_LANE),
   lineSettings: { ...DEFAULT_LINE_SETTINGS },
+  defaultWidthM: undefined,
   selectedKerbId: null,
   selectedStraightId: null,
   selectedRunoffId: null,
@@ -553,6 +560,13 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       ...(existing ?? { fromId, toId }),
       ...patch,
     };
+    if (
+      patch.widthM != null &&
+      patch.widthDeltaM == null &&
+      state.defaultWidthM != null
+    ) {
+      merged.widthDeltaM = patch.widthM - state.defaultWidthM;
+    }
     const hasOverride =
       (typeof merged.widthM === "number" && Number.isFinite(merged.widthM)) ||
       (typeof merged.eleOverride === "number" &&
@@ -828,11 +842,78 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     }));
   },
 
+  moveCorner: (id, lat, lon) => {
+    set((state) => ({
+      corners: state.corners.map((c) => (c.id === id ? { ...c, lat, lon } : c)),
+    }));
+  },
+
   updatePoint: (id, patch) => {
     const state = get();
+    const synced: Partial<TrackPoint> = { ...patch };
+    if (
+      synced.widthM != null &&
+      synced.widthDeltaM == null &&
+      state.defaultWidthM != null
+    ) {
+      synced.widthDeltaM = synced.widthM - state.defaultWidthM;
+    }
     set(
       withHistory(state, {
-        points: state.points.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+        points: state.points.map((p) => (p.id === id ? { ...p, ...synced } : p)),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  setDefaultWidthM: (value) => {
+    const state = get();
+    const v = Math.max(3, Math.min(30, value));
+    let points = state.points;
+    let segments = state.segments;
+    if (state.defaultWidthM == null) {
+      // Legacy establishment: implied old default = modal point width.
+      const counts = new Map<number, number>();
+      for (const pt of points) {
+        counts.set(pt.widthM, (counts.get(pt.widthM) ?? 0) + 1);
+      }
+      let implied = 12;
+      let best = -1;
+      for (const [w, c] of counts) {
+        if (c > best || (c === best && w < implied)) {
+          best = c;
+          implied = w;
+        }
+      }
+      points = points.map((pt) => {
+        const delta = pt.widthDeltaM ?? pt.widthM - implied;
+        return { ...pt, widthDeltaM: delta, widthM: Math.max(1, v + delta) };
+      });
+      segments = segments.map((seg) =>
+        seg.widthM != null
+          ? {
+              ...seg,
+              widthDeltaM: seg.widthDeltaM ?? seg.widthM - implied,
+              widthM: Math.max(1, v + (seg.widthDeltaM ?? seg.widthM - implied)),
+            }
+          : seg,
+      );
+    } else {
+      points = points.map((pt) =>
+        pt.widthDeltaM != null
+          ? { ...pt, widthM: Math.max(1, v + pt.widthDeltaM) }
+          : pt,
+      );
+      segments = segments.map((seg) =>
+        seg.widthDeltaM != null
+          ? { ...seg, widthM: Math.max(1, v + seg.widthDeltaM) }
+          : seg,
+      );
+    }
+    set(
+      withHistory(state, {
+        defaultWidthM: v,
+        points,
+        segments,
       }) as Partial<ProjectStore>,
     );
   },
@@ -893,6 +974,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     const prev = state.history[state.history.length - 1];
     if (!prev) return;
     set({
+      defaultWidthM: prev.defaultWidthM,
       points: prev.points,
       closed: prev.closed,
       startS: prev.startS,
@@ -925,6 +1007,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     const next = state.future[0];
     if (!next) return;
     set({
+      defaultWidthM: next.defaultWidthM,
       points: next.points,
       closed: next.closed,
       startS: next.startS,
@@ -968,6 +1051,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       corners: [],
       pitLane: clonePitLane(DEFAULT_PIT_LANE),
       lineSettings: { ...DEFAULT_LINE_SETTINGS },
+  defaultWidthM: undefined,
       selectedKerbId: null,
       selectedStraightId: null,
       selectedRunoffId: null,
@@ -1026,6 +1110,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       corners: (project.corners ?? []).map((corner) => ({ ...corner })),
       pitLane: clonePitLane(project.pitLane ?? DEFAULT_PIT_LANE),
       lineSettings: { ...DEFAULT_LINE_SETTINGS, ...project.lineSettings },
+      defaultWidthM: project.defaultWidthM,
       car: { ...DEFAULT_CAR, ...project.car },
       selectedKerbId: null,
       selectedStraightId: null,
@@ -1072,6 +1157,7 @@ export function selectTrackProject(state: ProjectStore): TrackProject {
       number: corner.number.trim() || String(index + 1),
     })),
     pitLane: state.pitLane,
+    defaultWidthM: state.defaultWidthM,
     lineSettings: state.lineSettings,
     units: "metric",
     view: getMapView(),

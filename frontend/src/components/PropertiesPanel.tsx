@@ -61,6 +61,8 @@ export function PropertiesPanel() {
   const applySurfaceToTrack = useProjectStore((s) => s.applySurfaceToTrack);
   const [bulkSurface, setBulkSurface] = useState<SurfaceType>("asphalt");
   const updateCar = useProjectStore((s) => s.updateCar);
+  const defaultWidthM = useProjectStore((s) => s.defaultWidthM);
+  const setDefaultWidthM = useProjectStore((s) => s.setDefaultWidthM);
   const deletePoint = useProjectStore((s) => s.deletePoint);
   const setStartS = useProjectStore((s) => s.setStartS);
   const setFinishS = useProjectStore((s) => s.setFinishS);
@@ -174,6 +176,18 @@ export function PropertiesPanel() {
         <h2 className="panel-title">Проект</h2>
         <div className="panel-body">
           <ProjectControls />
+          <NumberField
+            label="Ширина трассы"
+            value={defaultWidthM ?? 12}
+            min={3}
+            max={30}
+            step={0.5}
+            suffix="м"
+            onChange={(value) => setDefaultWidthM(value)}
+          />
+          <p className="panel-hint">
+            Участки с изменённой шириной сдвигаются вместе с базовой.
+          </p>
           <p className="panel-hint">
             Импорт понимает GeoJSON этого редактора (включая полный проект) и
             сторонние линии трасс. Сохранения живут в браузере, текущая трасса

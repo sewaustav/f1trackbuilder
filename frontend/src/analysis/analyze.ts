@@ -191,6 +191,7 @@ export interface AnalyzeOptions {
   runoffs?: RunOffSection[];
   structures?: TrackStructure[];
   segments?: TrackSegment[];
+  defaultWidthM?: number;
   lineSettings?: RacingLineSettings;
 }
 
@@ -995,7 +996,7 @@ export function analyzeTrack(
   const segments = options.segments ?? [];
   const lineSettings = options.lineSettings ?? DEFAULT_LINE_SETTINGS;
 
-  const profile = buildProfile(points, closed, terrain, structures, segments);
+  const profile = buildProfile(points, closed, terrain, structures, segments, options.defaultWidthM);
   // Experiment: per-track grip indicator — tracks with a large share of
   // fast (R > 150 m) stations get extra effective downforce in the speed
   // solver only (stored car params untouched). Bench target: fast

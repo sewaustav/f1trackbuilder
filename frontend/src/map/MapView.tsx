@@ -230,6 +230,7 @@ export function MapView() {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [ready, setReady] = useState(false);
   const dragRef = useRef<{ id: string; moved: boolean } | null>(null);
+  const cornerDragRef = useRef<{ id: string; moved: boolean } | null>(null);
   const suppressClickRef = useRef(false);
   const sectionDraftRef = useRef<SectionDraft | null>(null);
 
@@ -465,25 +466,26 @@ export function MapView() {
         type: "fill",
         source: KERB_SOURCE,
         paint: {
+          // Per-type kerb colors (keep in sync with KERB_SPECS in model/types).
           "fill-color": [
             "match",
             ["get", "type"],
             "painted",
-            "#e10600",
+            "#dc2626",
             "standard",
-            "#e5e7eb",
-            "flat",
-            "#9ca3af",
-            "raised",
             "#f8fafc",
+            "flat",
+            "#94a3b8",
+            "raised",
+            "#fb923c",
             "sausage",
             "#facc15",
             "high",
-            "#fb923c",
+            "#e879f9",
             "negative",
             "#38bdf8",
             "sawtooth",
-            "#fde047",
+            "#34d399",
             "#e5e7eb",
           ],
           "fill-opacity": 0.92,
@@ -498,6 +500,19 @@ export function MapView() {
           "line-color": "rgba(11,13,16,0.9)",
           "line-width": 1.2,
           "line-opacity": 0.85,
+        },
+      });
+      map.addLayer({
+        id: "kerbs-stripes-standard",
+        type: "line",
+        source: KERB_SOURCE,
+        filter: ["==", ["get", "type"], "standard"],
+        layout: { "line-cap": "butt", "line-join": "round" },
+        paint: {
+          "line-color": "#dc2626",
+          "line-width": 1.3,
+          "line-dasharray": [1.4, 1.4],
+          "line-opacity": 0.95,
         },
       });
       map.addLayer({
@@ -1593,6 +1608,18 @@ export function MapView() {
     map.on("mousedown", (e) => {
       const state = store();
       if (state.tool !== "select") return;
+      const cornerHits = map.queryRenderedFeatures(e.point, {
+        layers: ["corner-markers"],
+      });
+      const cornerId = cornerHits[0]?.properties?.id as string | undefined;
+      if (cornerId) {
+        state.selectCorner(cornerId);
+        e.preventDefault();
+        cornerDragRef.current = { id: cornerId, moved: false };
+        map.dragPan.disable();
+        map.getCanvas().style.cursor = "grabbing";
+        return;
+      }
       const hits = map.queryRenderedFeatures(e.point, { layers: ["track-points"] });
       const id = hits[0]?.properties?.id as string | undefined;
       if (!id) return;
@@ -1607,6 +1634,26 @@ export function MapView() {
 
     map.on("mousemove", (e) => {
       const state = store();
+      if (cornerDragRef.current) {
+        if (!cornerDragRef.current.moved) {
+          cornerDragRef.current.moved = true;
+          suppressClickRef.current = true;
+          state.pushHistory();
+        }
+        const stations = analysisRef.current.profile.stations;
+        const count =
+          state.closed && stations.length > 1 ? stations.length - 1 : stations.length;
+        const found =
+          count > 0
+            ? nearestStation(stations, count, e.lngLat.lat, e.lngLat.lng)
+            : null;
+        state.moveCorner(
+          cornerDragRef.current.id,
+          found ? found.station.lat : e.lngLat.lat,
+          found ? found.station.lon : e.lngLat.lng,
+        );
+        return;
+      }
       if (dragRef.current) {
         if (!dragRef.current.moved) {
           dragRef.current.moved = true;
@@ -1784,6 +1831,12 @@ export function MapView() {
     });
 
     map.on("mouseup", () => {
+      if (cornerDragRef.current) {
+        cornerDragRef.current = null;
+        map.dragPan.enable();
+        map.getCanvas().style.cursor = store().tool === "select" ? "" : "crosshair";
+        return;
+      }
       if (!dragRef.current) return;
       dragRef.current = null;
       map.dragPan.enable();

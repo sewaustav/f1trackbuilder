@@ -20,6 +20,7 @@ import type {
  */
 export interface ProjectContent {
   name: string;
+  defaultWidthM?: number;
   points: TrackPoint[];
   closed: boolean;
   startS: number | null;
@@ -46,6 +47,7 @@ export function projectContentChanged(
 ): boolean {
   return (
     current.name !== previous.name ||
+    current.defaultWidthM !== previous.defaultWidthM ||
     current.points !== previous.points ||
     current.closed !== previous.closed ||
     current.startS !== previous.startS ||

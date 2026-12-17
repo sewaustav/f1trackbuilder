@@ -31,6 +31,7 @@ export interface AnalysisSource {
   runoffs: RunOffSection[];
   structures: TrackStructure[];
   segments: TrackSegment[];
+  defaultWidthM?: number;
   lineSettings: RacingLineSettings;
 }
 
@@ -48,6 +49,7 @@ export function analysisInputFromState(state: AnalysisSource): AnalysisInput {
       runoffs: state.runoffs,
       structures: state.structures,
       segments: state.segments,
+      defaultWidthM: state.defaultWidthM,
       lineSettings: state.lineSettings,
     },
   };
@@ -91,6 +93,7 @@ export function analysisSignature(input: AnalysisInput): string {
     refId(input.options.runoffs),
     refId(input.options.structures),
     refId(input.options.segments),
+    primitive(input.options.defaultWidthM),
     refId(input.options.lineSettings),
   ].join("|");
 }

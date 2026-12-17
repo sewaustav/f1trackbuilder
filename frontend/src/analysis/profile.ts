@@ -213,12 +213,24 @@ function withSegmentOverrides(
   };
 }
 
+/** Effective width of a control point: stored delta from the project default when both are known. */
+export function effectivePointWidth(
+  point: TrackPoint,
+  defaultWidthM?: number,
+): number {
+  if (point.widthDeltaM != null && defaultWidthM != null) {
+    return Math.max(1, Math.min(60, defaultWidthM + point.widthDeltaM));
+  }
+  return point.widthM;
+}
+
 export function buildProfile(
   points: TrackPoint[],
   closed: boolean,
   terrain: TerrainSample[],
   structures: TrackStructure[] = [],
   segments: TrackSegment[] = [],
+  defaultWidthM?: number,
 ): TrackProfile {
   const samples = sampleTrack(points, closed);
   const n = samples.length;
@@ -261,11 +273,14 @@ export function buildProfile(
   const widthSeries = withSegmentOverrides(
     points,
     controlS,
-    points.map((p) => p.widthM),
+    points.map((p) => effectivePointWidth(p, defaultWidthM)),
     length,
     closed,
     segments,
-    (segment) => segment.widthM,
+    (segment) =>
+      segment.widthDeltaM != null && defaultWidthM != null
+        ? Math.max(1, defaultWidthM + segment.widthDeltaM)
+        : segment.widthM,
   );
   const surfaceSeries = withSegmentOverrides(
     points,
