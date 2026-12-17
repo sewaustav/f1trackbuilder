@@ -31,3 +31,6 @@ vendor/
 
 # Exported track data (local exports, not source)
 *.geojson
+
+# Local telemetry/reference CSVs in repo root (kept on disk, not tracked)
+/*.csv
