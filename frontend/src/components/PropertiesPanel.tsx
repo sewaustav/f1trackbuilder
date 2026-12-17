@@ -58,6 +58,8 @@ export function PropertiesPanel() {
   const selectedSegment = useProjectStore((s) => s.selectedSegment);
   const car = useProjectStore((s) => s.car);
   const updatePoint = useProjectStore((s) => s.updatePoint);
+  const applySurfaceToTrack = useProjectStore((s) => s.applySurfaceToTrack);
+  const [bulkSurface, setBulkSurface] = useState<SurfaceType>("asphalt");
   const updateCar = useProjectStore((s) => s.updateCar);
   const deletePoint = useProjectStore((s) => s.deletePoint);
   const setStartS = useProjectStore((s) => s.setStartS);
@@ -439,6 +441,38 @@ export function PropertiesPanel() {
                 Закрыть
               </button>
             </div>
+          </div>
+        </section>
+      ) : null}
+
+      {points.length >= 2 ? (
+        <section className="panel-section">
+          <h2 className="panel-title">Покрытие всей трассы</h2>
+          <div className="panel-body">
+            <label className="field">
+              <span className="field-label">Тип покрытия</span>
+              <select
+                value={bulkSurface}
+                onChange={(e) => setBulkSurface(e.target.value as SurfaceType)}
+              >
+                {SURFACE_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="ghost-button small"
+              onClick={() => applySurfaceToTrack(bulkSurface)}
+            >
+              Применить ко всей трассе
+            </button>
+            <p className="panel-hint">
+              Ставит покрытие всем точкам и снимает переопределения
+              участков; отдельные участки можно изменить после.
+            </p>
           </div>
         </section>
       ) : null}

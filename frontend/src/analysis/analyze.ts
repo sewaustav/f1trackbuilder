@@ -21,7 +21,8 @@ import {
 import { buildKerbLimits, combineSideLimits } from "./kerbs";
 import { inStraightSection } from "./straightSections";
 import { buildRunoffLimits } from "./runoffs";
-import { computeRacingLine, type RacingPoint } from "./racing";
+import type { RacingPoint } from "./racing";
+import { computeQpLine } from "./qpSolver";
 import {
   validateProfile,
   validateTrack,
@@ -49,7 +50,7 @@ export const MAX_BRAKE_DECEL = 48;
  * Tyre load sensitivity: lateral grip grows sub-linearly with vertical load.
  * A value of 0.08 means doubling the load adds ~5.4% more grip instead of 100%.
  */
-const TYRE_LOAD_SENSITIVITY = 0.08;
+const TYRE_LOAD_SENSITIVITY = 0.03; // experiment: weaker mu falloff with load (bench vs real a_lat)
 /**
  * Empirical multiplier on the uphill gravity resistance (grade > 0 only;
  * downhill keeps the plain g·sin term). The sampled terrain gradient is
@@ -60,7 +61,7 @@ const TYRE_LOAD_SENSITIVITY = 0.08;
  * Eau Rouge/Raidillon climb: ×3 lowers the exit-of-climb speed by
  * ~11–16 km/h at full throttle versus ×1.
  */
-const UPHILL_GRADE_FACTOR = 3;
+export const UPHILL_GRADE_FACTOR = 3;
 
 export interface Corner {
   startS: number;
@@ -310,10 +311,19 @@ export function lateralGripAtSpeed(
   bankingDeg = 0,
   gradePct = 0,
   surfaceGripFactor = 1,
+  gripScale = 1,
 ): number {
   const slope = Number.isFinite(gradePct) ? gradePct / 100 : 0;
   const gNormal = G / Math.sqrt(1 + slope * slope);
-  const normal = gNormal + downforceAccel(speed, car);
+  // Speed-blended grip scale: full track scale only above ~250 km/h,
+  // fading to 1 below ~120 km/h (slow corners are not downforce-bound).
+  const blendT = Math.max(
+    0,
+    Math.min(1, (speed - 33.3) / (69.4 - 33.3)),
+  );
+  const blend = blendT * blendT * (3 - 2 * blendT);
+  const effGripScale = 1 + (gripScale - 1) * blend;
+  const normal = gNormal + downforceAccel(speed, car) * effGripScale;
   const loadFactor = Math.max(1e-6, normal / gNormal);
   const mu =
     Math.max(
@@ -386,7 +396,10 @@ export function tractionCircleFactor(
     return 1;
   }
   const ratio = Math.min(1, Math.abs(lateralAccel) / lateralLimit);
-  return Math.sqrt(Math.max(0, 1 - ratio * ratio));
+  // Superellipse friction curve (n=3): bench vs circle — laps improved
+  // 0.5-2.3 s on Monaco/Silverstone/Austin/Barcelona, exit traction
+  // medians up (e.g. Monaco T6 exit 0.33 -> 0.47 of available).
+  return Math.cbrt(Math.max(0, 1 - ratio * ratio * ratio));
 }
 
 /**
@@ -400,6 +413,7 @@ export function cornerSpeed(
   car: CarParams,
   gradePct = 0,
   surfaceGripFactor = 1,
+  gripScale = 1,
 ): number {
   const radius = Math.max(4, 1 / Math.max(1e-7, Math.abs(curvature)));
   const vmax = Math.max(5, num(car.vmaxKph, DEFAULT_CAR.vmaxKph) / 3.6);
@@ -409,7 +423,7 @@ export function cornerSpeed(
 
   if (
     demand(vmax) <=
-    lateralGripAtSpeed(vmax, car, bank, gradePct, surfaceGripFactor)
+    lateralGripAtSpeed(vmax, car, bank, gradePct, surfaceGripFactor, gripScale)
   ) {
     return vmax;
   }
@@ -420,7 +434,7 @@ export function cornerSpeed(
     const mid = (low + high) * 0.5;
     if (
       demand(mid) <=
-      lateralGripAtSpeed(mid, car, bank, gradePct, surfaceGripFactor)
+      lateralGripAtSpeed(mid, car, bank, gradePct, surfaceGripFactor, gripScale)
     ) {
       low = mid;
     } else {
@@ -545,12 +559,13 @@ export function buildStationCars(
   });
 }
 
-function computeSpeeds(
+export function computeSpeeds(
   profile: TrackProfile,
   curvature: number[],
   car: CarParams,
   closed: boolean,
   straightSections: StraightSection[] = [],
+  gripScale = 1,
 ): { speeds: number[]; lapTimeS: number; maxLateralG: number } {
   const stations = profile.stations;
   const n = stations.length;
@@ -576,6 +591,7 @@ function computeSpeeds(
       bankingForTurn(station.bankingDeg, curvature[index]),
       station.gradePct,
       station.surfaceGripFactor,
+      gripScale,
     );
     return tractionCircleFactor(
       speed * speed * Math.abs(curvature[index]),
@@ -598,6 +614,7 @@ function computeSpeeds(
       cars[i],
       stations[i].gradePct,
       stations[i].surfaceGripFactor,
+      gripScale,
     );
   }
 
@@ -665,6 +682,7 @@ function computeTelemetry(
   car: CarParams,
   closed: boolean,
   straightSections: StraightSection[] = [],
+  gripScale = 1,
 ): {
   longAccelMS2: number[];
   throttle: number[];
@@ -731,6 +749,7 @@ function computeTelemetry(
       bankingForTurn(stations[i].bankingDeg, curvature[i] ?? 0),
       stations[i].gradePct,
       stations[i].surfaceGripFactor,
+      gripScale,
     );
     const gripFactor = tractionCircleFactor(
       avg * avg * Math.abs(curvature[i] ?? 0),
@@ -977,22 +996,40 @@ export function analyzeTrack(
   const lineSettings = options.lineSettings ?? DEFAULT_LINE_SETTINGS;
 
   const profile = buildProfile(points, closed, terrain, structures, segments);
+  // Experiment: per-track grip indicator — tracks with a large share of
+  // fast (R > 150 m) stations get extra effective downforce in the speed
+  // solver only (stored car params untouched). Bench target: fast
+  // complexes where the legacy grip limit starves corner speeds.
+  const fastStations = profile.stations.filter(
+    (st) => Number.isFinite(st.radiusM) && st.radiusM > 150,
+  ).length;
+  const fastShare =
+    profile.stations.length > 0
+      ? fastStations / profile.stations.length
+      : 0;
+  const trackDfScale = Math.min(1.6, Math.max(1, 1 + 1.2 * fastShare));
+  const gripCar: CarParams = { ...car };
   const limits = combineSideLimits(
     profile.stations.length,
     buildKerbLimits(profile.stations, kerbs),
     buildRunoffLimits(profile.stations, runoffs),
   );
-  const {
-    points: line,
-    curvature: lineCurvature,
-    cost: lineCost,
-  } = computeRacingLine(profile.stations, closed, limits, lineSettings);
+  const gateLine = computeQpLine({
+    profile,
+    limits,
+    car,
+    closed,
+  });
+  const line = gateLine.points;
+  const lineCurvature = gateLine.curvature;
+  const lineCost = gateLine.cost;
   const { speeds, lapTimeS, maxLateralG } = computeSpeeds(
     profile,
     lineCurvature,
-    car,
+    gripCar,
     closed,
     options.straightSections ?? [],
+    trackDfScale,
   );
   const {
     longAccelMS2,
@@ -1006,9 +1043,10 @@ export function analyzeTrack(
     profile,
     lineCurvature,
     speeds,
-    car,
+    gripCar,
     closed,
     options.straightSections ?? [],
+    trackDfScale,
   );
 
   const n = profile.stations.length;

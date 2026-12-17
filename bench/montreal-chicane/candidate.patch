@@ -1,0 +1,86 @@
+diff --git a/frontend/src/analysis/racing.ts b/frontend/src/analysis/racing.ts
+index 882b734..2d0a4f5 100644
+--- a/frontend/src/analysis/racing.ts
++++ b/frontend/src/analysis/racing.ts
+@@ -336,6 +336,20 @@ const CURVATURE_LONG_WINDOW_M = 60;
+  */
+ const CURVATURE_FAST_RADIUS_M = 120;
+ const CURVATURE_FAST_WINDOW_M = 70;
++/**
++ * Short-chicane-link override (bench-calibrated, Montreal T13-T14):
++ * when both window sides stop at an inflection while the adaptive arc is
++ * still near the minimum window, the station sits on a short arc bounded
++ * by two inflections (the link of a tight chicane). A single such station
++ * is a one-sample wiggle (window grows again at its neighbours); a
++ * sustained run of them is a genuine short arc whose adaptive radius is
++ * measured at the truncation arc instead of corner scale. Re-measure
++ * sustained runs (arc <= 40 m, radius 25-90 m) with a fixed 40 m window.
++ */
++const CURVATURE_CHICANE_MAX_ARC_M = 40;
++const CURVATURE_CHICANE_MAX_RADIUS_M = 90;
++const CURVATURE_CHICANE_MIN_RUN_M = 10;
++const CURVATURE_CHICANE_WINDOW_M = 40;
+ 
+ /** Signed curvature (1/m) for a polyline sampled from the track. */
+ export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
+@@ -390,6 +404,7 @@ export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
+     return arc >= 0.05 ? (dTheta * DEG) / arc : 0;
+   };
+ 
++  const truncated = new Array<boolean>(count).fill(false);
+   for (let i = 0; i < count; i++) {
+     let jPrev = i;
+     let jNext = i;
+@@ -472,6 +487,12 @@ export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
+     const arc = (dPrev + dNext) * 0.5;
+     if (arc < 0.05) continue;
+     curv[i] = (dTheta * DEG) / arc;
++    truncated[i] =
++      prevDone &&
++      nextDone &&
++      arc <= CURVATURE_CHICANE_MAX_ARC_M &&
++      Math.abs(curv[i]) > 1 / CURVATURE_CHICANE_MAX_RADIUS_M &&
++      Math.abs(curv[i]) <= 1 / CURVATURE_TIGHT_RADIUS_M;
+     if (Math.abs(curv[i]) > 1 / CURVATURE_TIGHT_RADIUS_M) {
+       curv[i] = fixedWindowCurvature(i);
+     } else if (
+@@ -481,6 +502,39 @@ export function curvatureSeries(points: LatLon[], closed: boolean): number[] {
+       curv[i] = fixedWindowCurvature(i, CURVATURE_FAST_WINDOW_M);
+     }
+   }
++  // Sustained both-sides-truncated runs: a genuine short arc between two
++  // inflections (chicane link), not a one-sample window wiggle.
++  if (truncated.some(Boolean)) {
++    const dsAt = (idx: number): number => {
++      const a = idx % count;
++      const b = closed ? (a + 1) % count : Math.min(a + 1, count - 1);
++      return haversineM(points[a], points[b]);
++    };
++    let start = 0;
++    if (closed) {
++      const firstClear = truncated.findIndex((t) => !t);
++      if (firstClear >= 0) start = firstClear;
++    }
++    let runStart = -1;
++    for (let k = 0; k <= count; k++) {
++      const idx = (start + k) % count;
++      const on = k < count && truncated[idx];
++      if (on && runStart < 0) runStart = k;
++      if (!on && runStart >= 0) {
++        let runLen = 0;
++        for (let j = runStart + 1; j < k; j++) {
++          runLen += dsAt((start + j - 1) % count);
++        }
++        if (runLen >= CURVATURE_CHICANE_MIN_RUN_M) {
++          for (let j = runStart; j < k; j++) {
++            const at = (start + j) % count;
++            curv[at] = fixedWindowCurvature(at, CURVATURE_CHICANE_WINDOW_M);
++          }
++        }
++        runStart = -1;
++      }
++    }
++  }
+   for (let i = count; i < n; i++) curv[i] = curv[i - count];
+   return curv;
+ }

@@ -17,6 +17,7 @@ import {
   type RacingLineSettings,
   type RunOffSection,
   type StraightSection,
+  type SurfaceType,
   type SegmentSelection,
   type TerrainSample,
   type TerrainStatus,
@@ -162,6 +163,7 @@ interface ProjectStore {
   ) => string | null;
   movePoint: (id: string, lat: number, lon: number) => void;
   updatePoint: (id: string, patch: Partial<TrackPoint>) => void;
+  applySurfaceToTrack: (surface: SurfaceType) => void;
   patchPoint: (id: string, patch: Partial<TrackPoint>) => void;
   deletePoint: (id: string) => void;
   selectPoint: (id: string | null) => void;
@@ -831,6 +833,20 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     set(
       withHistory(state, {
         points: state.points.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+      }) as Partial<ProjectStore>,
+    );
+  },
+
+  applySurfaceToTrack: (surface) => {
+    const state = get();
+    set(
+      withHistory(state, {
+        points: state.points.map((p) => ({ ...p, surface })),
+        segments: state.segments.map((segment) => {
+          const next = { ...segment };
+          delete next.surface;
+          return next;
+        }),
       }) as Partial<ProjectStore>,
     );
   },

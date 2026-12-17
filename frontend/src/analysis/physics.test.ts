@@ -151,8 +151,8 @@ describe("tractionCircleFactor", () => {
     expect(tractionCircleFactor(0, 10)).toBe(1);
   });
 
-  it("follows a circle and clamps outside the limit", () => {
-    expect(tractionCircleFactor(5, 10)).toBeCloseTo(Math.sqrt(0.75), 9);
+  it("follows a superellipse (n=3) and clamps outside the limit", () => {
+    expect(tractionCircleFactor(5, 10)).toBeCloseTo(Math.cbrt(0.875), 9); // superellipse n=3
     expect(tractionCircleFactor(10, 10)).toBe(0);
     expect(tractionCircleFactor(15, 10)).toBe(0);
   });
