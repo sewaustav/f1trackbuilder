@@ -165,6 +165,7 @@ interface ProjectStore {
     patch?: Partial<Omit<TrackPoint, "id">>,
   ) => string | null;
   movePoint: (id: string, lat: number, lon: number) => void;
+  moveCorner: (id: string, lat: number, lon: number) => void;
   updatePoint: (id: string, patch: Partial<TrackPoint>) => void;
   applySurfaceToTrack: (surface: SurfaceType) => void;
   patchPoint: (id: string, patch: Partial<TrackPoint>) => void;
@@ -838,6 +839,12 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   movePoint: (id, lat, lon) => {
     set((state) => ({
       points: state.points.map((p) => (p.id === id ? { ...p, lat, lon } : p)),
+    }));
+  },
+
+  moveCorner: (id, lat, lon) => {
+    set((state) => ({
+      corners: state.corners.map((c) => (c.id === id ? { ...c, lat, lon } : c)),
     }));
   },
 

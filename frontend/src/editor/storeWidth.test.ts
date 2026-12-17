@@ -61,3 +61,21 @@ describe("setDefaultWidthM", () => {
     expect(state.points.map((p) => p.widthM)).toEqual([11, 14]);
   });
 });
+
+describe("moveCorner", () => {
+  it("moves a corner marker without pushing history (drag semantics)", () => {
+    useProjectStore.setState({
+      corners: [
+        { id: "c1", lat: 47.57, lon: 19.04, number: "1" },
+        { id: "c2", lat: 47.58, lon: 19.05, number: "2" },
+      ],
+      history: [],
+      future: [],
+    });
+    useProjectStore.getState().moveCorner("c2", 47.581, 19.051);
+    const state = useProjectStore.getState();
+    expect(state.corners[1]).toMatchObject({ lat: 47.581, lon: 19.051 });
+    expect(state.corners[0].lat).toBe(47.57);
+    expect(state.history.length).toBe(0);
+  });
+});
