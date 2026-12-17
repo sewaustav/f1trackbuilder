@@ -465,25 +465,26 @@ export function MapView() {
         type: "fill",
         source: KERB_SOURCE,
         paint: {
+          // Per-type kerb colors (keep in sync with KERB_SPECS in model/types).
           "fill-color": [
             "match",
             ["get", "type"],
             "painted",
-            "#e10600",
+            "#dc2626",
             "standard",
-            "#e5e7eb",
-            "flat",
-            "#9ca3af",
-            "raised",
             "#f8fafc",
+            "flat",
+            "#94a3b8",
+            "raised",
+            "#fb923c",
             "sausage",
             "#facc15",
             "high",
-            "#fb923c",
+            "#e879f9",
             "negative",
             "#38bdf8",
             "sawtooth",
-            "#fde047",
+            "#34d399",
             "#e5e7eb",
           ],
           "fill-opacity": 0.92,
@@ -498,6 +499,19 @@ export function MapView() {
           "line-color": "rgba(11,13,16,0.9)",
           "line-width": 1.2,
           "line-opacity": 0.85,
+        },
+      });
+      map.addLayer({
+        id: "kerbs-stripes-standard",
+        type: "line",
+        source: KERB_SOURCE,
+        filter: ["==", ["get", "type"], "standard"],
+        layout: { "line-cap": "butt", "line-join": "round" },
+        paint: {
+          "line-color": "#dc2626",
+          "line-width": 1.3,
+          "line-dasharray": [1.4, 1.4],
+          "line-opacity": 0.95,
         },
       });
       map.addLayer({
